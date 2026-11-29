@@ -54,7 +54,7 @@ final class SakugaProgressView extends View {
         float x;
         if (!finished) {
             float phase = ((now - startedAt) % 1550L) / 1550f;
-            float segment = Math.min(density * 34f, Math.max(0f, right - left));
+            float segment = Math.min(density * 48f, Math.max(0f, right - left));
             float segmentStart = left + phase * Math.max(0f, right - left - segment);
             x = segmentStart + segment;
             paint.setColor(lavender);
@@ -93,7 +93,7 @@ final class SakugaProgressView extends View {
 
     private void drawStorm(Canvas canvas, float x, float cy, long elapsed) {
         paint.setColor(ink);
-        float cloud = density * 4.4f;
+        float cloud = density * 6.2f;
         canvas.drawCircle(x - cloud * 0.7f, cy - cloud * 0.8f, cloud * 0.72f, paint);
         canvas.drawCircle(x, cy - cloud * 1.25f, cloud, paint);
         canvas.drawCircle(x + cloud * 0.8f, cy - cloud * 0.68f, cloud * 0.7f, paint);
@@ -104,18 +104,20 @@ final class SakugaProgressView extends View {
         float phase = (elapsed % 520L) / 520f;
         for (int i = 0; i < 3; i++) {
             float f = (phase + i / 3f) % 1f;
-            float px = x - density * (5f + f * (13f + i * 2f));
-            float py = cy - density * (3f + (float) Math.sin(f * Math.PI) * (7f + i));
-            canvas.drawCircle(px, py, density * (1.2f + (i % 2) * 0.5f), paint);
+            float px = x - density * (8f + f * (19f + i * 3f));
+            float py = cy - density * (4f + (float) Math.sin(f * Math.PI) * (9f + i));
+            canvas.drawCircle(px, py, density * (1.8f + (i % 2) * 0.7f), paint);
         }
 
         paint.setColor(ink);
-        paint.setTextSize(density * 9f);
+        paint.setTextSize(density * 11f);
         String rumble = "ゴゴゴゴ";
         float textWidth = paint.measureText(rumble);
-        if (x - textWidth - density * 8f > density * 4f) {
+        float textX = x - textWidth - cloud * 1.7f;
+        if (textX < density * 4f) textX = x + cloud * 1.7f;
+        if (textX + textWidth < getWidth() - density * 4f) {
             paint.setAlpha(170);
-            canvas.drawText(rumble, x - textWidth - density * 8f, cy - density * 8f, paint);
+            canvas.drawText(rumble, textX, cy - cloud * 1.5f, paint);
             paint.setAlpha(255);
         }
     }

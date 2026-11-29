@@ -2126,10 +2126,9 @@ public class MainActivity extends Activity {
         input.setSelection(input.getText().length());
 
         FrameLayout inputFrame = new FrameLayout(this);
-        inputFrame.setMinimumHeight(dp(50));
-        inputFrame.addView(input, new FrameLayout.LayoutParams(MATCH, MATCH));
+        inputFrame.addView(input, new FrameLayout.LayoutParams(MATCH, dp(50)));
         final SakugaInputEffect inputEffect = new SakugaInputEffect(this, INK, SOFT, ACCENT);
-        inputFrame.addView(inputEffect, new FrameLayout.LayoutParams(MATCH, MATCH));
+        inputFrame.addView(inputEffect, new FrameLayout.LayoutParams(MATCH, dp(50)));
         final boolean[] effectPending = {false};
         input.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
@@ -3110,7 +3109,7 @@ public class MainActivity extends Activity {
         card.setMinimumWidth(dp(230));
 
         busyProgress = new SakugaProgressView(this, INK, SOFT, ACCENT, BORDER);
-        card.addView(busyProgress, lp(MATCH, dp(48), 0, 0, 0, 0));
+        card.addView(busyProgress, lp(MATCH, dp(58), 0, 0, 0, 0));
 
         TextView text = label(getString(textRes), 14, TEXT, true);
         text.setGravity(Gravity.CENTER);
