@@ -240,6 +240,7 @@ public class MainActivity extends Activity {
 
     /** The "working on it" card, shown while a cut is written. */
     private Dialog busyDialog;
+    private SakugaProgressView busyProgress;
 
     private final ExecutorService thumbPool = Executors.newFixedThreadPool(2);
     private final LruCache<String, Bitmap> thumbCache = new LruCache<String, Bitmap>(48);
@@ -1890,20 +1891,22 @@ public class MainActivity extends Activity {
                             new VideoTrimmer.OnTrim() {
                                 @Override
                                 public void done(String fileName, String error) {
-                                    hideBusy();
                                     if (fileName == null) {
+                                        hideBusy();
                                         Toast.makeText(MainActivity.this,
                                                 R.string.trim_failed, Toast.LENGTH_LONG).show();
                                         return;
                                     }
-                                    boolean deleted = deleteOriginal[0]
-                                            && deleteRecordingFile(item);
-                                    Toast.makeText(MainActivity.this,
-                                            getString(deleted
-                                                    ? R.string.trim_deleted_original
-                                                    : R.string.trim_done, fileName),
-                                            Toast.LENGTH_SHORT).show();
-                                    loadRecordings();
+                                    finishBusy(() -> {
+                                        boolean deleted = deleteOriginal[0]
+                                                && deleteRecordingFile(item);
+                                        Toast.makeText(MainActivity.this,
+                                                getString(deleted
+                                                        ? R.string.trim_deleted_original
+                                                        : R.string.trim_done, fileName),
+                                                Toast.LENGTH_SHORT).show();
+                                        loadRecordings();
+                                    });
                                 }
                             });
                     return true;
@@ -2122,7 +2125,34 @@ public class MainActivity extends Activity {
                 | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         input.setSelection(input.getText().length());
 
-        showCustomCard(getString(R.string.rename_title), input,
+        FrameLayout inputFrame = new FrameLayout(this);
+        inputFrame.setMinimumHeight(dp(50));
+        inputFrame.addView(input, new FrameLayout.LayoutParams(MATCH, MATCH));
+        final SakugaInputEffect inputEffect = new SakugaInputEffect(this, INK, SOFT, ACCENT);
+        inputFrame.addView(inputEffect, new FrameLayout.LayoutParams(MATCH, MATCH));
+        final boolean[] effectPending = {false};
+        input.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                if (count + before == 0 || effectPending[0]) return;
+                effectPending[0] = true;
+                input.postOnAnimation(() -> {
+                    effectPending[0] = false;
+                    android.text.Layout layout = input.getLayout();
+                    int offset = input.getSelectionStart();
+                    if (layout == null || offset < 0) return;
+                    int line = layout.getLineForOffset(Math.min(offset, layout.getText().length()));
+                    float x = input.getCompoundPaddingLeft() + layout.getPrimaryHorizontal(offset)
+                            - input.getScrollX();
+                    float y = input.getCompoundPaddingTop() + layout.getLineBaseline(line)
+                            - input.getScrollY();
+                    inputEffect.kick(x, y);
+                });
+            }
+            @Override public void afterTextChanged(android.text.Editable s) { }
+        });
+
+        showCustomCard(getString(R.string.rename_title), inputFrame,
                 getString(R.string.dialog_save),
                 () -> {
                     String value = input.getText().toString().trim();
@@ -3076,15 +3106,11 @@ public class MainActivity extends Activity {
         card.setOrientation(LinearLayout.VERTICAL);
         card.setGravity(Gravity.CENTER_HORIZONTAL);
         card.setBackground(control(CARD, 20, 3f, 5f));
-        card.setPadding(dp(30), dp(24), dp(30), dp(24));
-        // The card is as wide as its text; a match-parent child in a wrap
-        // content parent would be measured to nothing and the text clipped.
-        card.setMinimumWidth(dp(150));
+        card.setPadding(dp(24), dp(22), dp(24), dp(22));
+        card.setMinimumWidth(dp(230));
 
-        android.widget.ProgressBar spinner = new android.widget.ProgressBar(this);
-        spinner.setIndeterminate(true);
-        spinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(PRIMARY));
-        card.addView(spinner, new LinearLayout.LayoutParams(dp(34), dp(34)));
+        busyProgress = new SakugaProgressView(this, INK, SOFT, ACCENT, BORDER);
+        card.addView(busyProgress, lp(MATCH, dp(48), 0, 0, 0, 0));
 
         TextView text = label(getString(textRes), 14, TEXT, true);
         text.setGravity(Gravity.CENTER);
@@ -3106,9 +3132,28 @@ public class MainActivity extends Activity {
     }
 
     private void hideBusy() {
-        if (busyDialog == null) return;
-        try { busyDialog.dismiss(); } catch (Exception ignored) { }
+        Dialog dialog = busyDialog;
+        if (dialog == null) return;
+        if (busyProgress != null) busyProgress = null;
+        try { dialog.dismiss(); } catch (Exception ignored) { }
         busyDialog = null;
+    }
+
+    private void finishBusy(final Runnable after) {
+        final Dialog dialog = busyDialog;
+        SakugaProgressView progress = busyProgress;
+        if (dialog == null || progress == null) {
+            hideBusy();
+            if (after != null) after.run();
+            return;
+        }
+        progress.finish();
+        busyProgress = null;
+        handler.postDelayed(() -> {
+            if (busyDialog != dialog) return;
+            hideBusy();
+            if (after != null) after.run();
+        }, 300L);
     }
 
     /** A card with a custom view inside (the folder name field). */

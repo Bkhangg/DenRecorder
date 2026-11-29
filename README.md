@@ -86,7 +86,7 @@ The APK is written to `build/DenRecorder-<version>.apk`. `app.properties` contai
 
 ### Credits
 
-The Settings and app visual style is inspired by [Sakuga VFX](https://github.com/finktheartist/sakuga-vfx) by Justin Finkelman. DenRecorder adapts the paper-like palette, ink outlines, offset shadows, springy control feedback and impact bursts for native Android views. The credit and a link to the source project are also in Settings → About. Sakuga VFX's web component code and artwork are not bundled in DenRecorder. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+The Settings and app visual style is inspired by the [Sakuga VFX GitHub project](https://github.com/finktheartist/sakuga-vfx) by Justin Finkelman. DenRecorder adapts its paper-like palette, ink outlines, offset shadows, springy control feedback and impact bursts for native Android views. The rename field borrows the `sakuga-input` idea of dust at the caret; trimming borrows `sakuga-progress`'s storm front and flying pebbles. The credit and source link are also in Settings → About. Sakuga VFX's web component code and artwork are not bundled in DenRecorder. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ### License
 
@@ -145,7 +145,7 @@ APK nằm ở `build/DenRecorder-<version>.apk`. Phiên bản và Android tối 
 
 ### Ghi công
 
-Giao diện Cài đặt và phong cách hình ảnh của DenRecorder được gợi cảm hứng từ [Sakuga VFX](https://github.com/finktheartist/sakuga-vfx) của Justin Finkelman. DenRecorder tự triển khai lại bảng màu như giấy, viền mực, bóng lệch, hiệu ứng nảy và burst khi chạm cho giao diện Android. Credit và liên kết dự án gốc cũng có trong Cài đặt → Thông tin. DenRecorder không đóng gói mã component web hoặc tranh của Sakuga VFX. Xem [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Giao diện Cài đặt và phong cách hình ảnh của DenRecorder lấy cảm hứng từ dự án GitHub [Sakuga VFX](https://github.com/finktheartist/sakuga-vfx) của Justin Finkelman. DenRecorder tự triển khai lại bảng màu như giấy, viền mực, bóng lệch, hiệu ứng nảy và burst khi chạm cho giao diện Android. Ô đổi tên lấy ý tưởng bụi bật lên tại con trỏ từ `sakuga-input`; thanh cắt video lấy ý tưởng đám mây chuyển động và sỏi bay từ `sakuga-progress`. Credit và link dự án gốc cũng có trong Cài đặt → Thông tin. DenRecorder không đóng gói mã component web hoặc tranh của Sakuga VFX. Xem [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ### Giấy phép
 
