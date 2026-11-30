@@ -45,6 +45,10 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -240,7 +244,11 @@ public class MainActivity extends Activity {
 
     /** The "working on it" card, shown while a cut is written. */
     private Dialog busyDialog;
-    private SakugaProgressView busyProgress;
+    private WebView busyProgress;
+    private boolean busyProgressReady;
+    private boolean busyProgressReachedEnd;
+    private float busyProgressValue;
+    private Runnable pendingTrimSuccess;
 
     private final ExecutorService thumbPool = Executors.newFixedThreadPool(2);
     private final LruCache<String, Bitmap> thumbCache = new LruCache<String, Bitmap>(48);
@@ -1897,7 +1905,7 @@ public class MainActivity extends Activity {
                                                 R.string.trim_failed, Toast.LENGTH_LONG).show();
                                         return;
                                     }
-                                    finishBusy(() -> {
+                                    pendingTrimSuccess = () -> {
                                         boolean deleted = deleteOriginal[0]
                                                 && deleteRecordingFile(item);
                                         Toast.makeText(MainActivity.this,
@@ -1906,7 +1914,13 @@ public class MainActivity extends Activity {
                                                         : R.string.trim_done, fileName),
                                                 Toast.LENGTH_SHORT).show();
                                         loadRecordings();
-                                    });
+                                    };
+                                    setBusyProgress(1f);
+                                    finishTrimAfterSakugaDone();
+                                }
+
+                                @Override public void progress(float fraction) {
+                                    setBusyProgress(fraction);
                                 }
                             });
                     return true;
@@ -1920,8 +1934,8 @@ public class MainActivity extends Activity {
             frames.close();
         });
 
-        frames.strip(bar);
         frames.frame(0, frameView);
+        frames.strip(bar);
         frames.keyframes(list -> {
             keyframes.clear();
             keyframes.addAll(list);
@@ -1943,8 +1957,13 @@ public class MainActivity extends Activity {
         private final Recording item;
         private final HandlerThread thread;
         private final Handler worker;
+        private final HandlerThread keyframeThread;
+        private final Handler keyframeWorker;
         private final Handler main = new Handler(Looper.getMainLooper());
         private MediaMetadataRetriever retriever;
+        private TrimBar stripTarget;
+        private List<Bitmap> stripFrames;
+        private int stripIndex;
         private volatile long wanted;
         private volatile ImageView target;
         private volatile boolean closed;
@@ -1957,10 +1976,7 @@ public class MainActivity extends Activity {
                 if (closed || view == null) return;
                 Bitmap bitmap = null;
                 try {
-                    if (retriever == null) {
-                        retriever = new MediaMetadataRetriever();
-                        retriever.setDataSource(MainActivity.this, item.uri);
-                    }
+                    ensureRetriever();
                     bitmap = frameAt(retriever, at, item.width, item.height, 480, true);
                 } catch (Exception ignored) {
                 }
@@ -1972,11 +1988,45 @@ public class MainActivity extends Activity {
             }
         };
 
+        /** Decode one filmstrip cell at a time so a scrub can jump ahead. */
+        private final Runnable readStripCell = new Runnable() {
+            @Override public void run() {
+                if (closed || stripTarget == null || stripFrames == null) return;
+                final int index = stripIndex;
+                if (index >= 14) return;
+                Bitmap bitmap = null;
+                try {
+                    ensureRetriever();
+                    long at = (long) ((item.duration - 1L) * (index + 0.5) / 14);
+                    bitmap = frameAt(retriever, at, item.width, item.height, 260, false);
+                } catch (Exception ignored) {
+                }
+                stripFrames.set(index, bitmap);
+                stripIndex++;
+                final TrimBar bar = stripTarget;
+                final List<Bitmap> snapshot = new ArrayList<>(stripFrames);
+                main.post(() -> {
+                    if (!closed && bar.getParent() != null) bar.setFrames(snapshot);
+                });
+                if (stripIndex < 14) worker.post(this);
+            }
+        };
+
         TrimFrames(Recording item) {
             this.item = item;
             thread = new HandlerThread("trim-frames");
             thread.start();
             worker = new Handler(thread.getLooper());
+            keyframeThread = new HandlerThread("trim-keyframes");
+            keyframeThread.start();
+            keyframeWorker = new Handler(keyframeThread.getLooper());
+        }
+
+        private void ensureRetriever() throws Exception {
+            if (retriever == null) {
+                retriever = new MediaMetadataRetriever();
+                retriever.setDataSource(MainActivity.this, item.uri);
+            }
         }
 
         /** The frame at a position, drawn in the preview box when it is ready. */
@@ -1985,39 +2035,23 @@ public class MainActivity extends Activity {
             wanted = ms;
             target = view;
             worker.removeCallbacks(read);
-            worker.post(read);
+            worker.postAtFrontOfQueue(read);
         }
 
         /** The filmstrip: frames spread evenly over the whole video. */
         void strip(final TrimBar bar) {
             if (closed) return;
-            worker.post(() -> {
-                final List<Bitmap> loaded = new ArrayList<>();
-                final int count = 14;
-                try {
-                    if (retriever == null) {
-                        retriever = new MediaMetadataRetriever();
-                        retriever.setDataSource(MainActivity.this, item.uri);
-                    }
-                    for (int i = 0; i < count; i++) {
-                        long at = (long) ((item.duration - 1L) * (i + 0.5) / count);
-                        Bitmap frame = frameAt(retriever, at, item.width, item.height, 260, false);
-                        // A null keeps its cell, so the frames stay evenly spaced.
-                        loaded.add(frame);
-                    }
-                } catch (Exception ignored) {
-                    loaded.clear();
-                }
-                main.post(() -> {
-                    if (!closed) bar.setFrames(loaded);
-                });
-            });
+            stripTarget = bar;
+            stripFrames = new ArrayList<>();
+            for (int i = 0; i < 14; i++) stripFrames.add(null);
+            stripIndex = 0;
+            worker.post(readStripCell);
         }
 
         /** The key frames of the video, in ms: a lossless cut can only start on one. */
         void keyframes(final OnKeyframes callback) {
             if (closed) return;
-            worker.post(() -> {
+            keyframeWorker.post(() -> {
                 final List<Long> times = new ArrayList<>();
                 android.media.MediaExtractor extractor = new android.media.MediaExtractor();
                 try {
@@ -2060,6 +2094,7 @@ public class MainActivity extends Activity {
             if (closed) return;
             closed = true;
             worker.removeCallbacks(read);
+            worker.removeCallbacks(readStripCell);
             worker.post(() -> {
                 if (retriever != null) {
                     try { retriever.release(); } catch (Exception ignored) { }
@@ -2067,6 +2102,8 @@ public class MainActivity extends Activity {
                 }
             });
             thread.quitSafely();
+            keyframeWorker.removeCallbacksAndMessages(null);
+            keyframeThread.quitSafely();
         }
     }
 
@@ -3098,6 +3135,10 @@ public class MainActivity extends Activity {
     /** The card shown while a cut is written: nothing else should be touched. */
     private void showBusy(int textRes) {
         hideBusy();
+        busyProgressReady = false;
+        busyProgressReachedEnd = false;
+        busyProgressValue = 0f;
+        pendingTrimSuccess = null;
         final Dialog dialog = new Dialog(this);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
@@ -3105,18 +3146,45 @@ public class MainActivity extends Activity {
         card.setOrientation(LinearLayout.VERTICAL);
         card.setGravity(Gravity.CENTER_HORIZONTAL);
         card.setBackground(control(CARD, 20, 3f, 5f));
-        card.setPadding(dp(24), dp(22), dp(24), dp(22));
-        card.setMinimumWidth(dp(230));
+        card.setPadding(dp(18), dp(16), dp(18), dp(18));
+        card.setMinimumWidth(dp(312));
 
-        busyProgress = new SakugaProgressView(this, INK, SOFT, ACCENT, BORDER);
-        card.addView(busyProgress, lp(MATCH, dp(58), 0, 0, 0, 0));
+        final WebView progress = new WebView(this);
+        busyProgress = progress;
+        progress.setBackgroundColor(Color.TRANSPARENT);
+        progress.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        progress.setVerticalScrollBarEnabled(false);
+        progress.setHorizontalScrollBarEnabled(false);
+        progress.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        WebSettings settings = progress.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(false);
+        settings.setAllowFileAccess(true);
+        settings.setAllowContentAccess(false);
+        settings.setSupportZoom(false);
+        progress.addJavascriptInterface(new TrimProgressBridge(), "TrimBridge");
+        progress.setWebViewClient(new WebViewClient() {
+            @Override public void onPageFinished(WebView view, String url) {
+                if (view != busyProgress) return;
+                busyProgressReady = true;
+                String label = org.json.JSONObject.quote(getString(textRes));
+                String theme = "window.trimProgressTheme('" + colorCss(INK) + "','"
+                        + colorCss(CARD) + "','" + colorCss(PRIMARY) + "','"
+                        + colorCss(ACCENT) + "','" + colorCss(SOFT) + "','"
+                        + colorCss(BORDER) + "');window.trimProgressLabel(" + label
+                        + ");window.trimProgressReset();window.trimProgressSet("
+                        + busyProgressValue + ",true);";
+                view.evaluateJavascript(theme, null);
+            }
+        });
+        card.addView(progress, lp(MATCH, dp(214), 0, 0, 0, 0));
 
         TextView text = label(getString(textRes), 14, TEXT, true);
         text.setGravity(Gravity.CENTER);
         card.addView(text, lp(WRAP, WRAP, 0, 12, 0, 0));
 
         FrameLayout holder = new FrameLayout(this);
-        holder.setPadding(dp(56), dp(40), dp(56), dp(40));
+        holder.setPadding(dp(20), dp(40), dp(20), dp(40));
         holder.addView(card, new FrameLayout.LayoutParams(MATCH, WRAP));
         dialog.setContentView(holder);
         dialog.setCancelable(false);
@@ -3128,31 +3196,56 @@ public class MainActivity extends Activity {
         }
         dialog.show();
         busyDialog = dialog;
+        progress.loadUrl("file:///android_asset/trim_progress.html");
     }
 
     private void hideBusy() {
         Dialog dialog = busyDialog;
-        if (dialog == null) return;
-        if (busyProgress != null) busyProgress = null;
-        try { dialog.dismiss(); } catch (Exception ignored) { }
+        WebView progress = busyProgress;
         busyDialog = null;
+        busyProgress = null;
+        busyProgressReady = false;
+        pendingTrimSuccess = null;
+        if (dialog != null) {
+            try { dialog.dismiss(); } catch (Exception ignored) { }
+        }
+        if (progress != null) {
+            try {
+                progress.stopLoading();
+                progress.removeJavascriptInterface("TrimBridge");
+                progress.loadUrl("about:blank");
+                progress.destroy();
+            } catch (Exception ignored) { }
+        }
     }
 
-    private void finishBusy(final Runnable after) {
-        final Dialog dialog = busyDialog;
-        SakugaProgressView progress = busyProgress;
-        if (dialog == null || progress == null) {
-            hideBusy();
-            if (after != null) after.run();
-            return;
+    private String colorCss(int color) {
+        return String.format(java.util.Locale.US, "#%06X", color & 0xFFFFFF);
+    }
+
+    private void setBusyProgress(float value) {
+        busyProgressValue = Math.max(0f, Math.min(1f, value));
+        WebView progress = busyProgress;
+        if (progress == null || !busyProgressReady) return;
+        progress.evaluateJavascript("window.trimProgressSet(" + busyProgressValue + ",false)", null);
+    }
+
+    private final class TrimProgressBridge {
+        @JavascriptInterface public void done() {
+            handler.post(() -> {
+                if (busyProgress == null) return;
+                busyProgressReachedEnd = true;
+                finishTrimAfterSakugaDone();
+            });
         }
-        progress.finish();
-        busyProgress = null;
-        handler.postDelayed(() -> {
-            if (busyDialog != dialog) return;
-            hideBusy();
-            if (after != null) after.run();
-        }, 300L);
+    }
+
+    private void finishTrimAfterSakugaDone() {
+        if (!busyProgressReachedEnd || pendingTrimSuccess == null) return;
+        Runnable after = pendingTrimSuccess;
+        pendingTrimSuccess = null;
+        hideBusy();
+        after.run();
     }
 
     /** A card with a custom view inside (the folder name field). */

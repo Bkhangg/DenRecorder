@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <style>
+    :root {
+      color-scheme: light;
+      --sk-progress-width: 280px;
+      --sk-card: #ffffff;
+      --sk-ink: #1d1a4a;
+      --sk-dim: #8580b0;
+      --sk-soft: #b8b3ff;
+      --sk-pri: #8f8df7;
+      --sk-pri-ink: #1d1a4a;
+      --sk-acc: #ff5fa8;
+      --sk-track: #c9cbe0;
+      --sk-fill: #8f8df7;
+      margin: 0;
+      background: transparent;
+      font-family: sans-serif;
+    }
+    html, body { width: 100%; margin: 0; padding: 0; overflow: hidden; background: transparent; }
+    body { display: flex; justify-content: center; }
+  </style>
+  <script src="progress.js"></script>
+</head>
+<body>
+  <sakuga-progress id="trim-progress" label="Saving trimmed video"></sakuga-progress>
+  <script>
+    (() => {
+      const el = document.getElementById('trim-progress');
+      el.addEventListener('sakuga:done', () => {
+        if (window.TrimBridge) window.TrimBridge.done();
+      });
+      window.trimProgressSet = (n, instant) => el.set(n, !!instant);
+      window.trimProgressReset = () => el.reset();
+      window.trimProgressLabel = (label) => el.setAttribute('label', label);
+      window.trimProgressTheme = (ink, card, fill, accent, soft, track) => {
+        const s = el.style;
+        s.setProperty('--sk-ink', ink);
+        s.setProperty('--sk-card', card);
+        s.setProperty('--sk-fill', fill);
+        s.setProperty('--sk-pri', fill);
+        s.setProperty('--sk-acc', accent);
+        s.setProperty('--sk-soft', soft);
+        s.setProperty('--sk-track', track);
+      };
+    })();
+  </script>
+</body>
+</html>

@@ -34,6 +34,8 @@ final class VideoTrimmer {
     interface OnTrim {
         /** One of the two is null: the new file's name, or why it failed. */
         void done(String fileName, String error);
+        /** Media-timeline coverage of the samples copied into the new file. */
+        void progress(float fraction);
     }
 
     static void start(final Context context, final Uri source, final String sourceName,
@@ -46,7 +48,8 @@ final class VideoTrimmer {
                 String name = null;
                 String error = null;
                 try {
-                    name = trim(context, source, sourceName, folder, startMs, endMs);
+                    name = trim(context, source, sourceName, folder, startMs, endMs,
+                            main, callback);
                 } catch (Exception e) {
                     error = describe(e);
                     Log.w(TAG, "Could not trim the recording", e);
@@ -74,7 +77,8 @@ final class VideoTrimmer {
     }
 
     private static String trim(Context context, Uri source, String sourceName, String folder,
-                               long startMs, long endMs) throws Exception {
+                               long startMs, long endMs, final Handler main,
+                               final OnTrim callback) throws Exception {
         MediaExtractor extractor = new MediaExtractor();
         try {
             extractor.setDataSource(context, source, null);
@@ -151,6 +155,7 @@ final class VideoTrimmer {
 
             int videoSamples = 0;
             int audioSamples = 0;
+            int lastProgressPercent = -1;
             int muxVideo = muxer.addTrack(videoFormat);
             int muxAudio = audioTrack >= 0 && audioFormat != null
                     ? muxer.addTrack(audioFormat) : -1;
@@ -190,6 +195,13 @@ final class VideoTrimmer {
                                 ? MediaCodec.BUFFER_FLAG_KEY_FRAME : 0;
                         muxer.writeSampleData(muxTrack, buffer, info);
                         if (muxTrack == muxVideo) videoSamples++; else audioSamples++;
+                    }
+                    int percent = (int) Math.min(98L, Math.max(0L,
+                            (time - baseUs) * 100L / (endUs - baseUs)));
+                    if (percent > lastProgressPercent) {
+                        lastProgressPercent = percent;
+                        final float progress = percent / 100f;
+                        main.post(() -> callback.progress(progress));
                     }
                 }
                 if (!extractor.advance()) break;
