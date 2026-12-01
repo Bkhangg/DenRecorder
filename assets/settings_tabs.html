@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <style>
+    :root {
+      --sk-ink: __INK__;
+      --sk-card: __CARD__;
+      --sk-dim: __DIM__;
+      --sk-soft: __SOFT__;
+      --sk-pri: __SOFT__;
+      --sk-acc: __ACCENT__;
+      --sk-sh: 5px 6px 0 var(--sk-soft);
+      color-scheme: light;
+    }
+    html, body { width: 100%; height: 100%; margin: 0; padding: 0; overflow-x: auto; overflow-y: hidden; background: transparent; }
+    body { white-space: nowrap; scrollbar-width: none; }
+    body::-webkit-scrollbar { display: none; }
+    sakuga-tabs { display: inline-block; }
+  </style>
+  <script src="tabs.js"></script>
+</head>
+<body>
+  <sakuga-tabs label="__LABEL__" selected="0">__OPTIONS__</sakuga-tabs>
+  <script>
+    document.querySelector('sakuga-tabs').addEventListener('change', event => {
+      const d = event.detail;
+      if (window.SettingsTabsBridge) {
+        window.SettingsTabsBridge.onChanged(d.index, d.value, d.label);
+      }
+    });
+  </script>
+</body>
+</html>

@@ -128,9 +128,9 @@ public class MainActivity extends Activity {
     private LinearLayout homeList;
     private LinearLayout settingsList;
     /** The tab of each settings part, and the card it shows. */
-    private final List<TextView> settingsTabs = new ArrayList<>();
     private final List<View> settingsSections = new ArrayList<>();
-    private HorizontalScrollView settingsTabScroll;
+    private WebView settingsTabsWeb;
+    private boolean settingsTabsReady;
     private LinearLayout recordingsPageList;
     private boolean settingsRevealed;
     private boolean recordingsRevealed;
@@ -153,6 +153,7 @@ public class MainActivity extends Activity {
     private TextView audioValueView;
     private TextView batteryValueView;
     private TextView tileValueView;
+    private TextView captureScopeValueView;
     private TextView languageValueView;
     private TextView themeValueView;
     private TextView islandValueView;
@@ -490,6 +491,12 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         hideBusy();
+        if (settingsTabsWeb != null) {
+            settingsTabsWeb.stopLoading();
+            settingsTabsWeb.removeJavascriptInterface("SettingsTabsBridge");
+            settingsTabsWeb.destroy();
+            settingsTabsWeb = null;
+        }
         try {
             unregisterReceiver(regionSaved);
         } catch (Exception ignored) { }
@@ -748,24 +755,40 @@ public class MainActivity extends Activity {
         settingsScroll.addView(list, new ScrollView.LayoutParams(MATCH, WRAP));
         settingsList = list;
 
-        // One part of the settings at a time: this row of tabs picks it, so the
-        // list stays short and a value is found without scrolling far.
-        LinearLayout tabRow = new LinearLayout(this);
-        tabRow.setOrientation(LinearLayout.HORIZONTAL);
-        HorizontalScrollView tabScroll = new HorizontalScrollView(this);
-        tabScroll.setHorizontalScrollBarEnabled(false);
-        tabScroll.setClipToPadding(false);
-        tabScroll.addView(tabRow, new LinearLayout.LayoutParams(WRAP, WRAP));
-        list.addView(tabScroll, lp(MATCH, WRAP, 0, 6, 0, 0));
-        settingsTabScroll = tabScroll;
+        // Sakuga tabs live in a small WebView; Java remains responsible for
+        // showing the corresponding native settings panel.
+        settingsTabsWeb = new WebView(this);
+        settingsTabsWeb.setBackgroundColor(Color.TRANSPARENT);
+        settingsTabsWeb.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        settingsTabsWeb.setHorizontalScrollBarEnabled(false);
+        settingsTabsWeb.setVerticalScrollBarEnabled(false);
+        settingsTabsWeb.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        settingsTabsWeb.getSettings().setJavaScriptEnabled(true);
+        settingsTabsWeb.getSettings().setAllowFileAccess(true);
+        settingsTabsWeb.getSettings().setSupportZoom(false);
+        settingsTabsWeb.addJavascriptInterface(new SettingsTabsBridge(), "SettingsTabsBridge");
+        settingsTabsWeb.setWebViewClient(new WebViewClient() {
+            @Override public void onPageFinished(WebView view, String url) {
+                if (view != settingsTabsWeb) return;
+                settingsTabsReady = true;
+                view.evaluateJavascript("document.querySelector('sakuga-tabs').selected="
+                        + Math.max(0, selectedSettingsTab), null);
+            }
+        });
+        list.addView(settingsTabsWeb, lp(MATCH, dp(54), 0, 4, 0, 0));
+        settingsTabsWeb.loadDataWithBaseURL("file:///android_asset/",
+                settingsTabsHtml(), "text/html", "UTF-8", null);
 
         // General comes first: the everyday parts, so they are one tap away.
-        LinearLayout generalCard = settingsSection(list, tabRow, R.string.tab_general);
+        LinearLayout generalCard = settingsSection(list);
         batteryValueView = addRow(generalCard, R.drawable.ic_battery, R.string.row_battery,
                 "", true, this::requestBatteryExemption);
         divider(generalCard);
         tileValueView = addRow(generalCard, R.drawable.ic_tile, R.string.row_tile,
                 "", true, this::requestTile);
+        divider(generalCard);
+        captureScopeValueView = addRow(generalCard, R.drawable.ic_screen,
+                R.string.row_capture_scope, "", true, this::chooseCaptureScope);
         divider(generalCard);
         screenOffValueView = addRow(generalCard, R.drawable.ic_screen, R.string.row_screen_off,
                 "", true, this::chooseScreenOff);
@@ -786,7 +809,7 @@ public class MainActivity extends Activity {
         divider(generalCard);
         addHint(generalCard, R.string.hint_orientation);
 
-        LinearLayout qualityCard = settingsSection(list, tabRow, R.string.tab_capture);
+        LinearLayout qualityCard = settingsSection(list);
         resolutionValueView = addRow(qualityCard, R.drawable.ic_screen, R.string.row_resolution,
                 "", true, this::chooseResolution);
         divider(qualityCard);
@@ -807,13 +830,13 @@ public class MainActivity extends Activity {
         divider(qualityCard);
         addHint(qualityCard, R.string.hint_performance);
 
-        LinearLayout audioCard = settingsSection(list, tabRow, R.string.tab_audio);
+        LinearLayout audioCard = settingsSection(list);
         audioValueView = addRow(audioCard, R.drawable.ic_mic, R.string.row_audio,
                 "", true, this::chooseAudioSource);
 
         // Drawing has a tab of its own: everything that puts something on the
         // screen belongs together, apart from the recording settings.
-        LinearLayout drawCard = settingsSection(list, tabRow, R.string.tab_draw);
+        LinearLayout drawCard = settingsSection(list);
         drawValueView = addRow(drawCard, R.drawable.ic_pen, R.string.row_draw,
                 "", true, this::toggleDrawOverlay);
         divider(drawCard);
@@ -826,7 +849,7 @@ public class MainActivity extends Activity {
         addHint(drawCard, R.string.hint_draw_mode);
 
         // Everything that goes through Shizuku lives in one tab as well.
-        LinearLayout shizukuCard = settingsSection(list, tabRow, R.string.tab_shizuku);
+        LinearLayout shizukuCard = settingsSection(list);
         shizukuValueView = addRow(shizukuCard, R.drawable.ic_chip, R.string.row_shizuku,
                 "", true, this::openShizukuStatus);
         // Super Island is a Xiaomi feature, so the rows only exist there.
@@ -841,7 +864,7 @@ public class MainActivity extends Activity {
             addHint(shizukuCard, R.string.hint_island_beta);
         }
 
-        LinearLayout aboutCard = settingsSection(list, tabRow, R.string.tab_about);
+        LinearLayout aboutCard = settingsSection(list);
         addRow(aboutCard, R.drawable.ic_info, R.string.row_version, versionName(), false, null);
         divider(aboutCard);
         // Settings is built on first opening, possibly after the check has
@@ -867,61 +890,66 @@ public class MainActivity extends Activity {
      * One settings part: its tab in the row and the card it shows. Only the
      * picked part is visible, so nothing has to be scrolled past.
      */
-    private LinearLayout settingsSection(LinearLayout list, LinearLayout tabRow, int titleRes) {
-        final int index = settingsTabs.size();
-        TextView tab = label(getString(titleRes), 12, FAINT, true);
-        tab.setGravity(Gravity.CENTER);
-        tab.setPadding(dp(8), dp(9), dp(8), dp(9));
-        tab.setSingleLine(true);
-        tab.setClickable(true);
-        tab.setOnClickListener(v -> selectSettingsTab(index));
-        settingsTabs.add(tab);
-        LinearLayout.LayoutParams tabParams = new LinearLayout.LayoutParams(WRAP, WRAP);
-        tabParams.setMargins(0, 0, dp(4), 0);
-        tabRow.addView(tab, tabParams);
-
+    private LinearLayout settingsSection(LinearLayout list) {
         LinearLayout section = card();
         list.addView(section, lp(MATCH, WRAP, 0, 10, 0, 0));
         settingsSections.add(section);
         return section;
     }
 
-    private void selectSettingsTab(int index) {
+    private void selectSettingsTab(int index) { selectSettingsTab(index, true); }
+
+    private void selectSettingsTab(int index, boolean updateTabs) {
         if (index < 0 || index >= settingsSections.size()) return;
-        boolean changed = selectedSettingsTab >= 0 && selectedSettingsTab != index;
         for (int i = 0; i < settingsSections.size(); i++) {
             boolean on = i == index;
             View section = settingsSections.get(i);
             section.setVisibility(on ? View.VISIBLE : View.GONE);
-            if (i < settingsTabs.size()) {
-                TextView tab = settingsTabs.get(i);
-                tab.setBackground(on ? control(NAV_ACTIVE, 11, 2f, 2f) : null);
-                tab.setTextColor(on ? TEXT : FAINT);
-            }
-        }
-        if (changed && index < settingsTabs.size()) {
-            TextView picked = settingsTabs.get(index);
-            pop(picked);
-            fireBurst(picked);
         }
         selectedSettingsTab = index;
         if (settingsScroll != null) settingsScroll.scrollTo(0, 0);
-        // Keep the picked tab in sight: the row is wider than the screen when
-        // there are many parts.
-        final HorizontalScrollView row = settingsTabScroll;
-        if (row != null && index < settingsTabs.size()) {
-            final View tab = settingsTabs.get(index);
-            row.post(new Runnable() {
-                @Override
-                public void run() {
-                    int pad = dp(12);
-                    if (tab.getLeft() - row.getScrollX() < pad) {
-                        row.smoothScrollTo(Math.max(0, tab.getLeft() - pad), 0);
-                    } else if (tab.getRight() - row.getScrollX() > row.getWidth() - pad) {
-                        row.smoothScrollTo(tab.getRight() - row.getWidth() + pad, 0);
-                    }
-                }
-            });
+        if (updateTabs && settingsTabsReady && settingsTabsWeb != null)
+            settingsTabsWeb.evaluateJavascript("document.querySelector('sakuga-tabs').selected="
+                    + index, null);
+    }
+
+    private String settingsTabsHtml() {
+        String[] labels = new String[]{getString(R.string.tab_general),
+                getString(R.string.tab_capture), getString(R.string.tab_audio),
+                getString(R.string.tab_draw), getString(R.string.tab_shizuku),
+                getString(R.string.tab_about)};
+        String[] values = new String[]{"general", "capture", "audio", "drawing", "shizuku", "about"};
+        StringBuilder options = new StringBuilder();
+        for (int i = 0; i < labels.length; i++) {
+            options.append("<option value=\"").append(values[i]).append("\">")
+                    .append(escapeHtml(labels[i])).append("</option>");
+        }
+        try {
+            java.io.InputStream in = getAssets().open("settings_tabs.html");
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buffer = new byte[2048];
+            int n;
+            while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+            in.close();
+            String html = new String(out.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+            return html.replace("__OPTIONS__", options.toString())
+                    .replace("__LABEL__", escapeHtml(getString(R.string.settings_sections)))
+                    .replace("__INK__", colorCss(INK)).replace("__CARD__", colorCss(CARD))
+                    .replace("__SOFT__", colorCss(SOFT)).replace("__ACCENT__", colorCss(ACCENT))
+                    .replace("__DIM__", colorCss(FAINT));
+        } catch (Exception e) {
+            return "<html><body>Settings tabs unavailable</body></html>";
+        }
+    }
+
+    private String escapeHtml(String value) {
+        return value.replace("&", "&amp;").replace("<", "&lt;")
+                .replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;");
+    }
+
+    private final class SettingsTabsBridge {
+        @JavascriptInterface public void onChanged(int index, String value, String label) {
+            handler.post(() -> selectSettingsTab(index, false));
         }
     }
 
@@ -3495,6 +3523,7 @@ public class MainActivity extends Activity {
         }
         prefs.edit().putBoolean("tileAdded", false).apply();
         updateTileValue();
+        updateCaptureScopeValue();
         status(R.string.status_tile_failed, MUTED);
     }
 
@@ -4076,6 +4105,24 @@ public class MainActivity extends Activity {
         setValue(themeValueView, getString(res));
     }
 
+    private void chooseCaptureScope() {
+        String scope = prefs.getString("captureScope", "display");
+        String[] names = new String[]{getString(R.string.capture_scope_full),
+                getString(R.string.capture_scope_choose)};
+        showChoices(getString(R.string.title_capture_scope), names,
+                "choose".equals(scope) ? 1 : 0, which -> {
+                    prefs.edit().putString("captureScope", which == 1 ? "choose" : "display").apply();
+                    updateCaptureScopeValue();
+                });
+    }
+
+    private void updateCaptureScopeValue() {
+        if (captureScopeValueView == null) return;
+        int label = "choose".equals(prefs.getString("captureScope", "display"))
+                ? R.string.capture_scope_choose : R.string.capture_scope_full;
+        setValue(captureScopeValueView, getString(label));
+    }
+
     private boolean blockWhileRecording() {
         if (!RecorderService.isRecording) return false;
         status(R.string.status_stop_first, MUTED);
@@ -4152,14 +4199,15 @@ public class MainActivity extends Activity {
         MediaProjectionManager manager =
                 (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
         try {
-            // Ask Android to present all capture scopes. Android owns the
-            // initial selection (normally the full display); the user may
-            // choose a single app window in the same system prompt.
+            // Default to the full display. Users can opt into Android's
+            // scope chooser in Settings to capture one app window instead.
             Intent capture;
             if (Build.VERSION.SDK_INT >= 34) {
                 try {
                     capture = manager.createScreenCaptureIntent(
-                            MediaProjectionConfig.createConfigForUserChoice());
+                            "choose".equals(prefs.getString("captureScope", "display"))
+                                    ? MediaProjectionConfig.createConfigForUserChoice()
+                                    : MediaProjectionConfig.createConfigForDefaultDisplay());
                 } catch (Exception e) {
                     capture = manager.createScreenCaptureIntent();
                 }

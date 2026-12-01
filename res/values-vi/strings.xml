@@ -18,6 +18,7 @@
     <string name="tab_shizuku">Shizuku</string>
     <string name="tab_beta">Beta</string>
     <string name="tab_about">Thông tin</string>
+    <string name="settings_sections">Các mục cài đặt</string>
     <string name="row_shizuku">Shizuku</string>
     <string name="row_screen_off">Khi tắt màn hình</string>
     <string name="title_screen_off">Tắt màn hình khi đang quay</string>
@@ -95,6 +96,10 @@
     <string name="action_ok">OK</string>
 
     <string name="row_orientation">Hướng màn hình</string>
+    <string name="row_capture_scope">Phạm vi quay</string>
+    <string name="title_capture_scope">Phạm vi quay</string>
+    <string name="capture_scope_full">Toàn màn hình (mặc định)</string>
+    <string name="capture_scope_choose">Chọn ứng dụng hoặc màn hình mỗi lần</string>
 
     <string name="row_performance">Hiệu năng khi chơi game</string>
     <string name="performance_on">Ưu tiên game · 60 fps gốc</string>

@@ -70,8 +70,12 @@ public class CapturePromptActivity extends Activity {
     private Intent createCaptureIntent(MediaProjectionManager manager) {
         if (Build.VERSION.SDK_INT >= 34) {
             try {
-                return manager.createScreenCaptureIntent(
-                        MediaProjectionConfig.createConfigForUserChoice());
+                SharedPreferences prefs = getSharedPreferences("settings", MODE_PRIVATE);
+                MediaProjectionConfig config = "choose".equals(
+                        prefs.getString("captureScope", "display"))
+                        ? MediaProjectionConfig.createConfigForUserChoice()
+                        : MediaProjectionConfig.createConfigForDefaultDisplay();
+                return manager.createScreenCaptureIntent(config);
             } catch (Exception ignored) { }
         }
         return manager.createScreenCaptureIntent();
