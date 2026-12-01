@@ -55,17 +55,9 @@ public class CapturePromptActivity extends Activity {
         promptLaunched = true;
         MediaProjectionManager manager =
                 (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
-        Intent capture;
-        if (Build.VERSION.SDK_INT >= 34) {
-            try {
-                capture = manager.createScreenCaptureIntent(
-                        MediaProjectionConfig.createConfigForDefaultDisplay());
-            } catch (Exception e) {
-                capture = manager.createScreenCaptureIntent();
-            }
-        } else {
-            capture = manager.createScreenCaptureIntent();
-        }
+        // Let Android show all supported scopes. The platform owns the initial
+        // selection (normally the full display); the user can choose one app.
+        Intent capture = createCaptureIntent(manager);
         try {
             startActivityForResult(capture, REQ_PROJECTION);
         } catch (Exception e) {
@@ -73,6 +65,16 @@ public class CapturePromptActivity extends Activity {
             finish();
             overridePendingTransition(0, 0);
         }
+    }
+
+    private Intent createCaptureIntent(MediaProjectionManager manager) {
+        if (Build.VERSION.SDK_INT >= 34) {
+            try {
+                return manager.createScreenCaptureIntent(
+                        MediaProjectionConfig.createConfigForUserChoice());
+            } catch (Exception ignored) { }
+        }
+        return manager.createScreenCaptureIntent();
     }
 
     @Override

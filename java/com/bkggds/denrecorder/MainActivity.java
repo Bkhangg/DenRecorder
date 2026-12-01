@@ -267,7 +267,7 @@ public class MainActivity extends Activity {
             MUTED = Color.parseColor("#8580B0");
             FAINT = Color.parseColor("#A29DC7");
             PRIMARY = Color.parseColor("#8F8DF7");
-            PRIMARY_FG = Color.parseColor("#1D1A4A");
+            PRIMARY_FG = Color.WHITE;
             RED = Color.parseColor("#F0435E");
             GREEN = Color.parseColor("#2FA36B");
             NAV = Color.parseColor("#FFFFFF");
@@ -283,7 +283,7 @@ public class MainActivity extends Activity {
             MUTED = Color.parseColor("#B8B3FF");
             FAINT = Color.parseColor("#8580B0");
             PRIMARY = Color.parseColor("#8F8DF7");
-            PRIMARY_FG = Color.parseColor("#1D1A4A");
+            PRIMARY_FG = Color.WHITE;
             RED = Color.parseColor("#FF5F7E");
             GREEN = Color.parseColor("#4ED6A0");
             NAV = Color.parseColor("#1D1A4A");
@@ -4152,13 +4152,14 @@ public class MainActivity extends Activity {
         MediaProjectionManager manager =
                 (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
         try {
+            // Ask Android to present all capture scopes. Android owns the
+            // initial selection (normally the full display); the user may
+            // choose a single app window in the same system prompt.
             Intent capture;
             if (Build.VERSION.SDK_INT >= 34) {
-                // Ask for the whole display up front, so the user does not have to
-                // switch the scope from "one app" every time.
                 try {
                     capture = manager.createScreenCaptureIntent(
-                            MediaProjectionConfig.createConfigForDefaultDisplay());
+                            MediaProjectionConfig.createConfigForUserChoice());
                 } catch (Exception e) {
                     capture = manager.createScreenCaptureIntent();
                 }

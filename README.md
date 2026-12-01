@@ -45,7 +45,7 @@ Use DenRecorder to save gameplay, app walkthroughs, lessons or anything else sho
 
 ### Main features
 
-- **Record the screen:** start from the app or the Quick Settings tile. Android asks you to approve each screen-capture session.
+- **Record the screen or one app:** start from the app or the Quick Settings tile. Android asks you to approve each session; the system prompt starts with the full display selected and, on Android 14 and newer, lets you switch to a single app window.
 - **Choose video quality:** select a resolution, frame rate, bitrate and H.264/AVC or H.265/HEVC. Available settings depend on the phone's encoder.
 - **Choose audio:** record device audio (Android 10+), microphone, both together, or no audio.
 - **Gaming mode:** records at the display's native size and 60 fps, caps the bitrate at 30 Mbps and asks the hardware encoder to yield resources to the game. The optional drawing toolbar follows its separate setting. Smoothness depends on the phone, game and temperature.
@@ -104,7 +104,7 @@ DenRecorder dùng để quay lại màn hình Android — chẳng hạn lúc ch�
 
 ### Chức năng chính
 
-- **Quay màn hình:** bắt đầu trong app hoặc bằng nút ở Cài đặt nhanh. Android sẽ hỏi xác nhận mỗi phiên quay.
+- **Quay màn hình hoặc một ứng dụng:** bắt đầu trong app hoặc bằng nút ở Cài đặt nhanh. Hộp thoại hệ thống mặc định chọn toàn màn hình; từ Android 14, bạn có thể đổi sang một cửa sổ ứng dụng ngay tại đó.
 - **Chọn chất lượng video:** chỉnh độ phân giải, tốc độ khung hình, bitrate và codec H.264/AVC hoặc H.265/HEVC. Mức hỗ trợ tùy bộ mã hóa của điện thoại.
 - **Chọn âm thanh:** thu tiếng trong máy (Android 10 trở lên), micrô, cả hai hoặc không thu tiếng.
 - **Chế độ chơi game:** quay ở độ phân giải màn hình gốc, 60 fps, giới hạn bitrate 30 Mbps và yêu cầu encoder nhường tài nguyên cho game. Thanh vẽ nổi bật/tắt riêng trong cài đặt Vẽ. Độ mượt còn tùy điện thoại, game và nhiệt độ máy.

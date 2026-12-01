@@ -179,6 +179,8 @@ public class DrawOverlayService extends Service {
     private ImageView bubble;
     private LinearLayout panel;
     private LinearLayout toolbar;
+    private LinearLayout toolRow;
+    private LinearLayout actionRow;
     private LinearLayout palettePanel;
     private ImageView pauseButton;
     private final List<ImageView> swatches = new ArrayList<>();
@@ -380,21 +382,32 @@ public class DrawOverlayService extends Service {
     }
 
     private LinearLayout buildPanel() {
-        int button = TOOL_DP[sizeIndex(this)];
+        int button = toolButtonDp();
         LinearLayout container = new LinearLayout(this);
         container.setOrientation(LinearLayout.VERTICAL);
         container.setBackground(round(PANEL, 18, BORDER));
         container.setPadding(dp(5), dp(5), dp(5), dp(5));
 
         toolbar = new LinearLayout(this);
-        toolbar.setOrientation(LinearLayout.HORIZONTAL);
-        toolbar.setGravity(Gravity.CENTER_VERTICAL);
+        toolbar.setOrientation(LinearLayout.VERTICAL);
+        toolbar.setGravity(Gravity.CENTER_HORIZONTAL);
         container.addView(toolbar);
+        toolRow = new LinearLayout(this);
+        toolRow.setOrientation(LinearLayout.HORIZONTAL);
+        toolRow.setGravity(Gravity.CENTER);
+        actionRow = new LinearLayout(this);
+        actionRow.setOrientation(LinearLayout.HORIZONTAL);
+        actionRow.setGravity(Gravity.CENTER);
+        toolbar.addView(toolRow);
+        toolbar.addView(actionRow);
 
-        toolbar.addView(toolButton(R.drawable.ic_pen, R.string.overlay_pen, button, v -> pickTool(DrawLayer.TOOL_PEN)));
-        toolbar.addView(toolButton(R.drawable.ic_rect, R.string.overlay_rect, button, v -> pickTool(DrawLayer.TOOL_RECT)));
-        toolbar.addView(toolButton(R.drawable.ic_circle, R.string.overlay_circle, button, v -> pickTool(DrawLayer.TOOL_CIRCLE)));
-        toolbar.addView(toolButton(R.drawable.ic_trash, R.string.overlay_clear, button, v -> {
+        toolRow.addView(toolButton(R.drawable.ic_pen, R.string.overlay_pen, button,
+                v -> pickTool(DrawLayer.TOOL_PEN)));
+        toolRow.addView(toolButton(R.drawable.ic_rect, R.string.overlay_rect, button,
+                v -> pickTool(DrawLayer.TOOL_RECT)));
+        toolRow.addView(toolButton(R.drawable.ic_circle, R.string.overlay_circle, button,
+                v -> pickTool(DrawLayer.TOOL_CIRCLE)));
+        actionRow.addView(toolButton(R.drawable.ic_trash, R.string.overlay_clear, button, v -> {
             layer.clear();
             updateToolHighlight();
             updateLayerTouchable();
@@ -408,15 +421,16 @@ public class DrawOverlayService extends Service {
                 }
             }, 150);
         });
-        toolbar.addView(pauseButton);
-        toolbar.addView(toolButton(R.drawable.ic_stop, R.string.overlay_stop, button, v -> {
+        actionRow.addView(pauseButton);
+        actionRow.addView(toolButton(R.drawable.ic_stop, R.string.overlay_stop, button, v -> {
             RecorderService.requestStop(this);
             stopSelf();
         }));
         // The ✕ stops drawing for good: the tool goes off, the bar closes and
         // taps reach the app under the overlay again. Tapping the screen beside
         // the bar still just hides it and keeps the tool.
-        toolbar.addView(toolButton(R.drawable.ic_close, R.string.overlay_stop_draw, button, v -> stopDrawing()));
+        actionRow.addView(toolButton(R.drawable.ic_close, R.string.overlay_stop_draw, button,
+                v -> stopDrawing()));
 
         // The ink colour is pickable at any time while recording: a row of
         // colour dots sits under the tools and new shapes use the last pick.
@@ -483,7 +497,12 @@ public class DrawOverlayService extends Service {
 
     private int swatchDp() {
         int button = TOOL_DP[sizeIndex(this)];
-        return Math.max(30, Math.round(button * 0.74f));
+        return Math.max(30, Math.min(44, Math.round(button * 0.74f)));
+    }
+
+    /** Keep the four-control row inside narrow phones while retaining large tap targets. */
+    private int toolButtonDp() {
+        return Math.min(64, TOOL_DP[sizeIndex(this)]);
     }
 
     private int swatchSizePx() {
@@ -545,10 +564,10 @@ public class DrawOverlayService extends Service {
     }
 
     private void updateToolHighlight() {
-        if (toolbar == null) return;
+        if (toolRow == null) return;
         int tool = layer == null ? DrawLayer.TOOL_NONE : layer.getTool();
-        for (int i = 0; i < 3 && i < toolbar.getChildCount(); i++) {
-            ImageView button = (ImageView) toolbar.getChildAt(i);
+        for (int i = 0; i < 3 && i < toolRow.getChildCount(); i++) {
+            ImageView button = (ImageView) toolRow.getChildAt(i);
             int wanted = i == 0 ? DrawLayer.TOOL_PEN
                     : i == 1 ? DrawLayer.TOOL_RECT : DrawLayer.TOOL_CIRCLE;
             button.setColorFilter(tool == wanted ? ACTIVE : TEXT);
@@ -630,17 +649,22 @@ public class DrawOverlayService extends Service {
             windowManager.updateViewLayout(bubble, bubbleParams);
         } catch (Exception ignored) { }
 
-        int tool = TOOL_DP[sizeIndex(this)];
+        int tool = toolButtonDp();
         if (toolbar != null) {
             int inner = dp(tool);
             int pad = Math.round(tool * 0.21f);
-            for (int i = 0; i < toolbar.getChildCount(); i++) {
-                View child = toolbar.getChildAt(i);
-                LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) child.getLayoutParams();
-                params.width = inner;
-                params.height = inner;
-                child.setLayoutParams(params);
-                child.setPadding(dp(pad), dp(pad), dp(pad), dp(pad));
+            LinearLayout[] rows = {toolRow, actionRow};
+            for (LinearLayout row : rows) {
+                if (row == null) continue;
+                for (int i = 0; i < row.getChildCount(); i++) {
+                    View child = row.getChildAt(i);
+                    LinearLayout.LayoutParams params =
+                            (LinearLayout.LayoutParams) child.getLayoutParams();
+                    params.width = inner;
+                    params.height = inner;
+                    child.setLayoutParams(params);
+                    child.setPadding(dp(pad), dp(pad), dp(pad), dp(pad));
+                }
             }
         }
         int cell = swatchSizePx();
@@ -837,6 +861,8 @@ public class DrawOverlayService extends Service {
         bubble = null;
         panel = null;
         toolbar = null;
+        toolRow = null;
+        actionRow = null;
         palettePanel = null;
         swatches.clear();
         layer = null;
