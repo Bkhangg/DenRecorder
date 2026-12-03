@@ -42,6 +42,8 @@ public class RecorderService extends Service {
     public static final String ACTION_STOP = "com.bkggds.denrecorder.action.STOP";
     public static final String ACTION_PAUSE = "com.bkggds.denrecorder.action.PAUSE";
     public static final String ACTION_RESUME = "com.bkggds.denrecorder.action.RESUME";
+    /** Pins the current moment as a highlight of the recording. */
+    public static final String ACTION_MARK = "com.bkggds.denrecorder.action.MARK";
 
     public static final String EXTRA_RESULT_CODE = "resultCode";
     public static final String EXTRA_DATA = "data";
@@ -56,6 +58,19 @@ public class RecorderService extends Service {
     public static volatile Uri lastUri;
     public static volatile String lastError;
     public static volatile String lastSummary;
+
+    /**
+     * The moments marked during this recording, in milliseconds of the video.
+     * Held in memory while it records; written under the file name when the
+     * file is closed, so the list can cut around them later.
+     */
+    private final java.util.ArrayList<Long> marks = new java.util.ArrayList<>();
+    /** How many markers the running (or last) recording has, for the screens. */
+    private static volatile int markCount;
+
+    public static int markCount() {
+        return markCount;
+    }
 
     /** Length of the recording so far, paused time left out. */
     public static long elapsedMs() {
@@ -208,6 +223,10 @@ public class RecorderService extends Service {
         }
         if (ACTION_RESUME.equals(action)) {
             resumeRecording();
+            return START_NOT_STICKY;
+        }
+        if (ACTION_MARK.equals(action)) {
+            markMoment();
             return START_NOT_STICKY;
         }
         if (ACTION_START.equals(action)) {
@@ -375,6 +394,10 @@ public class RecorderService extends Service {
         screenPaused = false;
         screenOffStop = false;
         waitingUnlock = false;
+        synchronized (marks) {
+            marks.clear();
+        }
+        markCount = 0;
         handler.removeCallbacks(unlockTimeout);
         // Android records the screen as it is: a display that sleeps would only
         // put black frames in the video, and cut the recording short.
@@ -506,6 +529,16 @@ public class RecorderService extends Service {
                 Uri uri = active == null ? null : active.getOutputUri();
                 lastUri = uri;
                 lastSummary = active == null ? null : active.describeSettings();
+                // The markers belong to the file that was just closed: write
+                // them under its name so the list can offer the highlights.
+                if (active != null && uri != null) {
+                    saveMarks(active.getOutputName());
+                    // The size limit is applied after the new file is in place,
+                    // so the oldest videos make room for it.
+                    try {
+                        StorageGuard.enforce(RecorderService.this);
+                    } catch (Exception ignored) { }
+                }
                 if (failReason != null) {
                     lastError = failReason;
                 } else if (uri == null) {
@@ -728,6 +761,43 @@ public class RecorderService extends Service {
         buzz(new long[]{0, 25});
     }
 
+    /** Pins "this part" while recording: a marker the list can cut around. */
+    private void markMoment() {
+        if (!isRecording || recorder == null || finishing) return;
+        // A mark during a pause has no moment in the video to point at.
+        if (isPaused) return;
+        long at;
+        try {
+            at = recorder.getElapsedMs();
+        } catch (Exception e) {
+            at = elapsedMs();
+        }
+        if (at <= 0) return;
+        synchronized (marks) {
+            // A double tap on the button, or a hardware key bounce, must not
+            // leave two markers a few milliseconds apart.
+            long last = marks.isEmpty() ? Long.MIN_VALUE : marks.get(marks.size() - 1);
+            if (last != Long.MIN_VALUE && at - last < 500) return;
+            marks.add(at);
+            markCount = marks.size();
+        }
+        // A buzz instead of a toast: Android records the screen as it is, so a
+        // toast would sit in the video.
+        buzz(new long[]{0, 18, 55, 18});
+        updateNotification();
+    }
+
+    /** Writes the markers of a finished video under its file name. */
+    private void saveMarks(String fileName) {
+        long[] times;
+        synchronized (marks) {
+            times = new long[marks.size()];
+            for (int i = 0; i < times.length; i++) times[i] = marks.get(i);
+        }
+        if (times.length > 1) java.util.Arrays.sort(times);
+        Highlights.save(this, fileName, times);
+    }
+
     @Override
     public void onDestroy() {
         handler.removeCallbacks(ticker);
@@ -851,6 +921,13 @@ public class RecorderService extends Service {
                 .setAction(isPaused ? ACTION_RESUME : ACTION_PAUSE);
         PendingIntent holdIntent = PendingIntent.getService(this, 2, hold, pendingFlags());
 
+        Intent mark = new Intent(this, RecorderService.class).setAction(ACTION_MARK);
+        PendingIntent markIntent = PendingIntent.getService(this, 5, mark, pendingFlags());
+
+        // The marked moments are counted in the line that is already there, so
+        // the shade says how many highlights the video has.
+        if (markCount > 0) text = text + " · ★ " + markCount;
+
         Notification.Builder builder;
         if (Build.VERSION.SDK_INT >= 26) {
             builder = new Notification.Builder(this, CHANNEL_ID);
@@ -897,6 +974,19 @@ public class RecorderService extends Service {
                     holdIntent).build();
         }
         builder.addAction(holdAction);
+        if (Build.VERSION.SDK_INT >= 20) {
+            Notification.Action markAction;
+            if (Build.VERSION.SDK_INT >= 23) {
+                markAction = new Notification.Action.Builder(
+                        Icon.createWithResource(this, R.drawable.ic_mark),
+                        getString(R.string.notification_mark), markIntent).build();
+            } else {
+                markAction = new Notification.Action.Builder(
+                        R.drawable.ic_mark,
+                        getString(R.string.notification_mark), markIntent).build();
+            }
+            builder.addAction(markAction);
+        }
         builder.addAction(stopAction);
         Notification notification = builder.build();
         // Beta: the same notification can live in Xiaomi's Super Island.
@@ -944,6 +1034,19 @@ public class RecorderService extends Service {
         try {
             context.startService(new Intent(context, RecorderService.class)
                     .setAction(isPaused ? ACTION_RESUME : ACTION_PAUSE));
+        } catch (Exception ignored) { }
+    }
+
+    /** Pins the current moment of the recording as a highlight. */
+    public static void requestMark(android.content.Context context) {
+        final RecorderService service = instance;
+        if (service != null) {
+            service.handler.post(service::markMoment);
+            return;
+        }
+        try {
+            context.startService(new Intent(context, RecorderService.class)
+                    .setAction(ACTION_MARK));
         } catch (Exception ignored) { }
     }
 

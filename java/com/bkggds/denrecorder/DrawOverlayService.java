@@ -422,6 +422,10 @@ public class DrawOverlayService extends Service {
             }, 150);
         });
         actionRow.addView(pauseButton);
+        // A marker is pinned with one tap while the game is on screen: the
+        // video is cut around it afterwards, in the app.
+        actionRow.addView(toolButton(R.drawable.ic_mark, R.string.overlay_mark, button,
+                v -> RecorderService.requestMark(this)));
         actionRow.addView(toolButton(R.drawable.ic_stop, R.string.overlay_stop, button, v -> {
             RecorderService.requestStop(this);
             stopSelf();

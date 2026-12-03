@@ -52,6 +52,11 @@ final class TrimBar extends View {
     private long playheadMs;
     private int mode = NONE;
 
+    /** The moments marked while recording, drawn on the strip. */
+    private long[] markers = new long[0];
+    private final android.graphics.Path markPath = new android.graphics.Path();
+    private int markerColor = 0xFFFF5FA8;
+
     private int accent;
     private int grip;
     private int empty;
@@ -108,6 +113,17 @@ final class TrimBar extends View {
         invalidate();
     }
 
+    /** Marks the moments of the video that were pinned while recording. */
+    void setMarkers(long[] times) {
+        markers = times == null ? new long[0] : times;
+        invalidate();
+    }
+
+    void setMarkerColor(int color) {
+        markerColor = color;
+        invalidate();
+    }
+
     /** Frames spread evenly over the video, left to right. */
     void setFrames(List<Bitmap> loaded) {
         frames.clear();
@@ -161,6 +177,29 @@ final class TrimBar extends View {
         shape.set(startX + density, top + density, endX - density, bottom - density);
         canvas.drawRoundRect(shape, 6 * density, 6 * density, paint);
         paint.setStyle(Paint.Style.FILL);
+
+        // Marked moments: a small flag at the bottom of the strip, drawn after
+        // the darkening so it can be seen on either side of the piece.
+        if (markers.length > 0) {
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(markerColor);
+            canvas.save();
+            // The strip's own bounds: `shape` holds the selected piece here.
+            canvas.clipRect(left, top, right, bottom);
+            for (long mark : markers) {
+                if (mark < 0 || mark > durationMs) continue;
+                float x = xFor(mark);
+                canvas.drawRect(x - 1.1f * density, top + 2 * density,
+                        x + 1.1f * density, bottom - 7 * density, paint);
+                markPath.reset();
+                markPath.moveTo(x - 4 * density, bottom - 9 * density);
+                markPath.lineTo(x + 4 * density, bottom - 9 * density);
+                markPath.lineTo(x, bottom - 1 * density);
+                markPath.close();
+                canvas.drawPath(markPath, paint);
+            }
+            canvas.restore();
+        }
 
         // The playhead sits under the handles so it never hides them.
         if (playheadMs > startMs && playheadMs < endMs) {

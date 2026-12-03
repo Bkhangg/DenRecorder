@@ -386,4 +386,24 @@
     <string name="filter_month">30 ngày qua</string>
     <string name="trim_delete_original">Xoá bản gốc sau khi lưu đoạn cắt</string>
     <string name="trim_deleted_original">Đã lưu %1$s và xoá bản gốc</string>
+
+    <!-- Đánh dấu highlight khi quay -->
+    <string name="overlay_mark">Đánh dấu highlight</string>
+    <string name="mark_count">Highlight · %1$d</string>
+    <string name="notification_mark">Đánh dấu</string>
+    <string name="action_highlights">Cắt highlight (%1$d)</string>
+    <string name="highlight_title">Chọn một highlight</string>
+    <string name="highlight_at">Đánh dấu lúc %1$s</string>
+    <string name="highlight_chip">★ %1$d highlight</string>
+
+    <!-- Giới hạn dung lượng thư mục bản ghi -->
+    <string name="row_storage_cap">Giới hạn dung lượng</string>
+    <string name="hint_storage_cap">Khi thư mục bản ghi vượt giới hạn, video cũ nhất bị xoá sau mỗi lần lưu bản ghi. Luôn giữ lại ít nhất một video.</string>
+    <string name="title_storage_cap">Giới hạn dung lượng bản ghi</string>
+    <string name="storage_cap_off">Không giới hạn</string>
+    <string name="storage_cap_gb">%1$d GB</string>
+    <string name="storage_cap_confirm_title">Xoá video cũ?</string>
+    <string name="storage_cap_confirm_body">Khi bản ghi vượt %1$d GB, video cũ nhất sẽ bị xoá sau mỗi lần lưu. Không thể hoàn tác.</string>
+    <string name="storage_cap_confirm_ok">Dùng giới hạn</string>
+    <string name="storage_cap_removed">Đã xoá %1$d bản ghi cũ</string>
 </resources>

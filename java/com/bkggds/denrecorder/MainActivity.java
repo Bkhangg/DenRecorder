@@ -86,6 +86,10 @@ public class MainActivity extends Activity {
     /** Every file DenRecorder writes starts with this name. */
     private static final String SCREEN_RECORDING_PREFIX = "DenRecorder_";
 
+    /** How much of the video around a marked highlight is offered for the cut. */
+    private static final long PREFERRED_MARK_BEFORE_MS = 8_000L;
+    private static final long PREFERRED_MARK_AFTER_MS = 5_000L;
+
     // Shadcn-style palette (zinc scale).
     // The Sakuga palette: white paper, ink and lavender lines, periwinkle
     // controls with a hard lavender shadow, and pink for impact. Settings →
@@ -142,6 +146,9 @@ public class MainActivity extends Activity {
     private LinearLayout mainButton;
     private ImageView mainIcon;
     private TextView mainLabel;
+    /** Pins a highlight while a recording runs, on the record screen. */
+    private LinearLayout markButton;
+    private TextView markLabel;
 
     private TextView resolutionValueView;
     private TextView regionValueView;
@@ -160,6 +167,8 @@ public class MainActivity extends Activity {
     private TextView islandModeValueView;
     private TextView shizukuValueView;
     private TextView storageValueView;
+    /** The size limit for the recordings folder (0 = none). */
+    private TextView storageCapValueView;
     private TextView orientationValueView;
     private TextView drawValueView;
     private TextView performanceValueView;
@@ -169,6 +178,8 @@ public class MainActivity extends Activity {
     private LinearLayout recordingsList;
     private TextView recordingsSummary;
     private TextView recordingsHint;
+    /** The count and size line, kept so Select mode can put it back. */
+    private String recordingsSummaryText = "";
     /** Search text and order of the recordings list. */
     private String recSearch = "";
     private int recSort;
@@ -184,6 +195,9 @@ public class MainActivity extends Activity {
     private int recordingsVisible = 20;
     /** Set when only the number of rows changed, so the list is drawn again. */
     private boolean recordingsRedraw;
+    /** The rows rise in once, not on every redraw (typing, selecting, sorting). */
+    private boolean rowsEntered;
+    private boolean enterRows;
     /** The videos permission is asked for once, the first time the tab opens. */
     private boolean askedMediaAccess;
     private static final int RECORDINGS_STEP = 40;
@@ -191,6 +205,15 @@ public class MainActivity extends Activity {
     private boolean recordingsQueryAgain;
     private final java.util.LinkedHashSet<String> selectedRecordings =
             new java.util.LinkedHashSet<>();
+    /**
+     * The selection dot of every row on screen. Select mode only shows or hides
+     * them, instead of building the whole list again (which made the tap feel
+     * like a hitch).
+     */
+    private final java.util.HashMap<String, ImageView> rowDots =
+            new java.util.HashMap<>();
+    private final java.util.HashMap<String, View> rowViews =
+            new java.util.HashMap<>();
     private TextView selectButton;
     private TextView selectAllButton;
     private TextView deleteSelectedButton;
@@ -251,7 +274,15 @@ public class MainActivity extends Activity {
     private float busyProgressValue;
     private Runnable pendingTrimSuccess;
 
-    private final ExecutorService thumbPool = Executors.newFixedThreadPool(2);
+    private final ExecutorService thumbPool =
+            Executors.newFixedThreadPool(2, runnable -> {
+                Thread thread = new Thread(runnable, "thumbnail");
+                // Thumbnails are never worth taking a frame away from the UI
+                // thread (or from a game the phone is recording).
+                android.os.Process.setThreadPriority(
+                        android.os.Process.THREAD_PRIORITY_BACKGROUND);
+                return thread;
+            });
     private final LruCache<String, Bitmap> thumbCache = new LruCache<String, Bitmap>(48);
 
     /** The folder recordings are saved in, relative to shared storage. */
@@ -741,6 +772,32 @@ public class MainActivity extends Activity {
         pressEffect(mainButton);
         list.addView(mainButton, lp(MATCH, dp(52), 0, 16, 0, 0));
 
+        // While a recording runs, the good moments are pinned here as well:
+        // the floating drawing bar and the notification do the same from inside
+        // a game, this one is for when the app is the screen in front.
+        markButton = new LinearLayout(this);
+        markButton.setOrientation(LinearLayout.HORIZONTAL);
+        markButton.setGravity(Gravity.CENTER);
+        markButton.setClickable(true);
+        markButton.setFocusable(true);
+        markButton.setBackground(control(NAV_ACTIVE, 14, 2.5f, 3f));
+        ImageView markIcon = new ImageView(this);
+        markIcon.setImageResource(R.drawable.ic_mark);
+        markIcon.setColorFilter(ACCENT);
+        markButton.addView(markIcon, new LinearLayout.LayoutParams(dp(17), dp(17)));
+        markLabel = label(getString(R.string.overlay_mark), 14, TEXT, true);
+        LinearLayout.LayoutParams markLabelParams = new LinearLayout.LayoutParams(WRAP, WRAP);
+        markLabelParams.setMargins(dp(8), 0, 0, 0);
+        markButton.addView(markLabel, markLabelParams);
+        markButton.setVisibility(View.GONE);
+        markButton.setOnClickListener(v -> {
+            RecorderService.requestMark(this);
+            updateMarkButton();
+            pop(markButton);
+        });
+        pressEffect(markButton);
+        list.addView(markButton, lp(MATCH, dp(44), 0, 10, 0, 0));
+
         TextView hint = label(getString(R.string.hint_home), 12, FAINT, false);
         hint.setLineSpacing(dp(3), 1f);
         list.addView(hint, lp(MATCH, WRAP, 0, 18, 0, 0));
@@ -803,6 +860,11 @@ public class MainActivity extends Activity {
         divider(generalCard);
         storageValueView = addRow(generalCard, R.drawable.ic_folder, R.string.row_storage,
                 saveFolder(), true, this::chooseSaveFolder);
+        divider(generalCard);
+        storageCapValueView = addRow(generalCard, R.drawable.ic_chip,
+                R.string.row_storage_cap, "", true, this::chooseStorageCap);
+        divider(generalCard);
+        addHint(generalCard, R.string.hint_storage_cap);
         divider(generalCard);
         orientationValueView = addRow(generalCard, R.drawable.ic_screen, R.string.row_orientation,
                 "", true, this::chooseOrientation);
@@ -981,7 +1043,10 @@ public class MainActivity extends Activity {
                 recSearch = value;
                 recordingsVisible = 20;
                 recordingsRedraw = true;
-                if (recordingsLoaded) renderRecordings(recordingsCache, true);
+                // Typing is not the moment to build forty rows: the list is
+                // drawn once the fingers rest.
+                handler.removeCallbacks(searchApply);
+                handler.postDelayed(searchApply, 180);
             }
         });
 
@@ -1044,6 +1109,13 @@ public class MainActivity extends Activity {
     }
 
     /** A small rounded control under the search field: sort and filter. */
+    private final Runnable searchApply = new Runnable() {
+        @Override
+        public void run() {
+            if (recordingsLoaded) renderRecordings(recordingsCache, true);
+        }
+    };
+
     private TextView chipLabel(String text) {
         TextView view = label(text, 12, MUTED, true);
         view.setGravity(Gravity.CENTER);
@@ -1219,6 +1291,8 @@ public class MainActivity extends Activity {
         recordingsLoaded = true;
 
         recordingsList.removeAllViews();
+        rowDots.clear();
+        rowViews.clear();
 
         // A selection only lasts as long as the video exists.
         java.util.LinkedHashSet<String> alive = new java.util.LinkedHashSet<>();
@@ -1237,6 +1311,7 @@ public class MainActivity extends Activity {
                 summary = videosCount(visible.size()) + " / " + videosCount(items.size())
                         + " · " + formatSize(totalSize);
             }
+            recordingsSummaryText = summary;
             recordingsSummary.setText(summary);
         }
         updateSelectBar();
@@ -1271,6 +1346,8 @@ public class MainActivity extends Activity {
             days.put("", new ArrayList<>(visible.subList(0, shown)));
         }
         int index = 0;
+        enterRows = !rowsEntered;
+        rowsEntered = true;
         for (java.util.Map.Entry<String, List<Recording>> entry : days.entrySet()) {
             List<Recording> group = entry.getValue();
             if (!entry.getKey().isEmpty()) {
@@ -1387,6 +1464,8 @@ public class MainActivity extends Activity {
         row.addView(dot, dotParams);
         dot.setVisibility(recordingsSelectMode ? View.VISIBLE : View.GONE);
         styleSelectDot(dot, selectedRecordings.contains(item.uri.toString()));
+        rowDots.put(item.uri.toString(), dot);
+        rowViews.put(item.uri.toString(), row);
 
         // The first frame, with the length on it: the fastest way to tell two
         // recordings of the same day apart.
@@ -1421,6 +1500,13 @@ public class MainActivity extends Activity {
 
         TextView meta = label(item.meta(), 12, FAINT, false);
         texts.addView(meta, lp(MATCH, WRAP, 0, 3, 0, 0));
+        // A video with marked highlights says so on its row.
+        int marks = Highlights.count(this, item.name);
+        if (marks > 0) {
+            TextView highlight = label(getString(R.string.highlight_chip, marks),
+                    11, ACCENT, true);
+            texts.addView(highlight, lp(MATCH, WRAP, 0, 2, 0, 0));
+        }
 
         // The file name itself, so a recording is easy to find in a file
         // manager or another app.
@@ -1439,7 +1525,7 @@ public class MainActivity extends Activity {
         }
 
         parent.addView(row, lp(MATCH, WRAP, 0, 0, 0, 0));
-        if (index < 8) {
+        if (enterRows && index < 8) {
             row.setAlpha(0f);
             row.setTranslationY(dp(8));
             row.animate().alpha(1f).translationY(0f)
@@ -1481,11 +1567,25 @@ public class MainActivity extends Activity {
             MediaMetadataRetriever retriever = new MediaMetadataRetriever();
             try {
                 retriever.setDataSource(MainActivity.this, item.uri);
-                frame = retriever.getFrameAtTime(0,
-                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
-                if (frame == null && item.duration > 0) {
-                    frame = retriever.getFrameAtTime(item.duration * 500,
+                // Decoding the frame at the size the row shows it costs a
+                // fraction of a full screen frame; decoding a 1220×2712 frame
+                // for a 78 dp box was what made scrolling and switching tabs
+                // hitch.
+                int box = dp(320);
+                if (Build.VERSION.SDK_INT >= 27) {
+                    frame = retriever.getScaledFrameAtTime(0,
+                            MediaMetadataRetriever.OPTION_CLOSEST_SYNC, box, box);
+                    if (frame == null && item.duration > 0) {
+                        frame = retriever.getScaledFrameAtTime(item.duration * 500,
+                                MediaMetadataRetriever.OPTION_CLOSEST_SYNC, box, box);
+                    }
+                } else {
+                    frame = retriever.getFrameAtTime(0,
                             MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                    if (frame == null && item.duration > 0) {
+                        frame = retriever.getFrameAtTime(item.duration * 500,
+                                MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                    }
                 }
             } catch (Exception ignored) {
             } finally {
@@ -1537,12 +1637,23 @@ public class MainActivity extends Activity {
     private void setSelectMode(boolean on) {
         recordingsSelectMode = on;
         selectedRecordings.clear();
+        showSelectionDots(on);
         updateSelectBar();
-        // The rows themselves change (selection circles appear or go), so the
-        // list is drawn again right away from the videos already read instead
-        // of waiting for the next read to notice something.
-        if (recordingsLoaded) renderRecordings(recordingsCache, true);
         loadRecordings();
+    }
+
+    /**
+     * Shows or hides the circles on the rows already on screen. The list is not
+     * rebuilt (no thumbnails, no new views), so entering or leaving Select mode
+     * has nothing to hitch on.
+     */
+    private void showSelectionDots(boolean on) {
+        for (java.util.Map.Entry<String, ImageView> entry : rowDots.entrySet()) {
+            ImageView dot = entry.getValue();
+            if (dot == null) continue;
+            styleSelectDot(dot, on && selectedRecordings.contains(entry.getKey()));
+            dot.setVisibility(on ? View.VISIBLE : View.GONE);
+        }
     }
 
     private void toggleSelection(Recording item, ImageView dot) {
@@ -1627,6 +1738,10 @@ public class MainActivity extends Activity {
         }
         if (recordingsSelectMode) {
             recordingsSummary.setText(getString(R.string.selected_count, count));
+        } else {
+            // Leaving Select mode puts the list's own summary back, without
+            // reading or drawing the list again.
+            recordingsSummary.setText(recordingsSummaryText);
         }
     }
 
@@ -1673,19 +1788,48 @@ public class MainActivity extends Activity {
     }
 
     private void showRecordingActions(final Recording item) {
-        String[] items = {
-                getString(R.string.action_open),
-                getString(R.string.action_share),
-                getString(R.string.action_trim),
-                getString(R.string.action_rename),
-                getString(R.string.action_delete)
-        };
-        showChoices(item.displayName(), items, -1, which -> {
-            if (which == 0) playRecording(item);
-            else if (which == 1) shareRecording(item.uri);
-            else if (which == 2) trimRecording(item);
-            else if (which == 3) renameRecording(item);
-            else confirmDelete(item);
+        final long[] marks = Highlights.get(this, item.name);
+        final List<Runnable> actions = new ArrayList<>();
+        final List<String> labels = new ArrayList<>();
+        labels.add(getString(R.string.action_open));
+        actions.add(() -> playRecording(item));
+        labels.add(getString(R.string.action_share));
+        actions.add(() -> shareRecording(item.uri));
+        if (marks.length > 0) {
+            labels.add(getString(R.string.action_highlights, marks.length));
+            actions.add(() -> chooseHighlight(item, marks));
+        }
+        labels.add(getString(R.string.action_trim));
+        actions.add(() -> trimRecording(item));
+        labels.add(getString(R.string.action_rename));
+        actions.add(() -> renameRecording(item));
+        labels.add(getString(R.string.action_delete));
+        actions.add(() -> confirmDelete(item));
+        showChoices(item.displayName(), labels.toArray(new String[0]), -1,
+                which -> actions.get(which).run());
+    }
+
+    /**
+     * The moments marked while recording: pick one and the cut screen opens on
+     * that part of the video (a few seconds before and after), ready to save.
+     */
+    private void chooseHighlight(final Recording item, final long[] marks) {
+        long lead = PREFERRED_MARK_BEFORE_MS;
+        long tail = PREFERRED_MARK_AFTER_MS;
+        String[] labels = new String[marks.length];
+        for (int i = 0; i < marks.length; i++) {
+            labels[i] = getString(R.string.highlight_at, formatLength(marks[i]));
+        }
+        showChoices(getString(R.string.highlight_title), labels, -1, which -> {
+            long at = marks[which];
+            long start = Math.max(0, at - lead);
+            long end = Math.min(item.duration, at + tail);
+            if (end - start < 2000) {
+                // A marker near the very start or end still gets a real piece.
+                if (start == 0) end = Math.min(item.duration, 2000 + tail);
+                else start = Math.max(0, end - 2000 - lead);
+            }
+            trimRecording(item, start, end);
         });
     }
 
@@ -1716,13 +1860,23 @@ public class MainActivity extends Activity {
      * played back before it is saved, so the cut is chosen by what is in it.
      */
     private void trimRecording(final Recording item) {
+        trimRecording(item, 0L, item.duration);
+    }
+
+    /**
+     * The cut screen, opened on a piece of the video (a marked highlight, for
+     * instance): the range arrives chosen, and the handles still work.
+     */
+    private void trimRecording(final Recording item, final long fromMs, final long toMs) {
         if (item.duration < 1500) {
             Toast.makeText(this, R.string.trim_short, Toast.LENGTH_SHORT).show();
             return;
         }
         final long durationMs = item.duration;
-        final long[] range = {0L, durationMs};
-        final long[] position = {0L};
+        final long clampFrom = Math.max(0, Math.min(fromMs, durationMs - 1000));
+        final long clampTo = Math.max(clampFrom + 1000, Math.min(toMs, durationMs));
+        final long[] range = {clampFrom, clampTo};
+        final long[] position = {clampFrom};
         final boolean[] deleteOriginal = {false};
         final boolean[] playing = {false};
 
@@ -1780,11 +1934,11 @@ public class MainActivity extends Activity {
         stage.addView(playButton, new FrameLayout.LayoutParams(dp(44), dp(44), Gravity.CENTER));
 
         final TextView fromLabel = label(
-                getString(R.string.trim_from, formatLength(0)), 12, MUTED, true);
-        final TextView lengthLabel = label(formatLength(durationMs), 12, PRIMARY, true);
+                getString(R.string.trim_from, formatLength(range[0])), 12, MUTED, true);
+        final TextView lengthLabel = label(formatLength(range[1] - range[0]), 12, PRIMARY, true);
         lengthLabel.setGravity(Gravity.CENTER);
         final TextView toLabel = label(
-                getString(R.string.trim_to, formatLength(durationMs)), 12, MUTED, true);
+                getString(R.string.trim_to, formatLength(range[1])), 12, MUTED, true);
         toLabel.setGravity(Gravity.END);
         LinearLayout times = new LinearLayout(this);
         times.setOrientation(LinearLayout.HORIZONTAL);
@@ -1798,8 +1952,11 @@ public class MainActivity extends Activity {
         // out on a bright or a dark frame alike, which a grey accent does not.
         bar.setColors(RED, Color.WHITE, BORDER);
         bar.setDuration(durationMs);
-        bar.setRange(0, durationMs);
-        bar.setPlayhead(0);
+        bar.setRange(range[0], range[1]);
+        bar.setPlayhead(range[0]);
+        // The moments marked while recording show on the strip: the cut can be
+        // placed on one by eye.
+        bar.setMarkers(Highlights.get(this, item.name));
         content.addView(bar, lp(MATCH, dp(64), 0, 8, 0, 0));
 
         // Frames come off one background thread with one retriever; a drag only
@@ -1962,7 +2119,7 @@ public class MainActivity extends Activity {
             frames.close();
         });
 
-        frames.frame(0, frameView);
+        frames.frame(range[0], frameView);
         frames.strip(bar);
         frames.keyframes(list -> {
             keyframes.clear();
@@ -2158,11 +2315,14 @@ public class MainActivity extends Activity {
 
     /** Deletes the video a cut came from, once the cut is safely on the card. */
     private boolean deleteRecordingFile(Recording item) {
+        boolean deleted = false;
         try {
-            return getContentResolver().delete(item.uri, null, null) > 0;
+            deleted = getContentResolver().delete(item.uri, null, null) > 0;
         } catch (Exception e) {
-            return false;
+            deleted = false;
         }
+        if (deleted) Highlights.clear(this, item.name);
+        return deleted;
     }
 
     /** The sliders follow the app's colours instead of the system accent. */
@@ -2237,6 +2397,12 @@ public class MainActivity extends Activity {
                     if (!ok) {
                         Toast.makeText(this, R.string.rename_failed, Toast.LENGTH_SHORT).show();
                     } else {
+                        // The highlights belong to the video, not to its old name.
+                        long[] marks = Highlights.get(this, item.name);
+                        if (marks.length > 0) {
+                            Highlights.save(this, fileName, marks);
+                            Highlights.clear(this, item.name);
+                        }
                         Toast.makeText(this, R.string.rename_done, Toast.LENGTH_SHORT).show();
                     }
                     loadRecordings();
@@ -2253,6 +2419,7 @@ public class MainActivity extends Activity {
                     try {
                         getContentResolver().delete(item.uri, null, null);
                     } catch (Exception ignored) { }
+                    Highlights.clear(this, item.name);
                     loadRecordings();
                 },
                 getString(R.string.dialog_cancel), null);
@@ -2416,6 +2583,7 @@ public class MainActivity extends Activity {
             updateThemeValue();
             updateIslandValue();
             updateStorageValue();
+            updateStorageCapValue();
             updateOrientationValue();
             updateDrawValue();
             updateDrawSizeValue();
@@ -2430,29 +2598,62 @@ public class MainActivity extends Activity {
     private void animateScreenIn(final View view) {
         if (view == null) return;
         view.animate().cancel();
+        if (!animationsOn()) {
+            view.setAlpha(1f);
+            view.setTranslationY(0f);
+            return;
+        }
+        // A whole screen of rows is drawn onto one hardware layer while it
+        // moves, so the fade does not re-draw every row on every frame.
+        view.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         view.setAlpha(0f);
-        view.setTranslationY(dp(12));
+        view.setTranslationY(dp(10));
+        // A slow device can drop the end action; the layer is put away anyway.
+        handler.postDelayed(() -> {
+            if (view.getLayerType() != View.LAYER_TYPE_NONE) {
+                view.setLayerType(View.LAYER_TYPE_NONE, null);
+            }
+        }, 420);
         view.animate()
                 .alpha(1f)
                 .translationY(0f)
-                .setDuration(220)
+                .setDuration(180)
                 .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                .withEndAction(() -> {
+                    view.setAlpha(1f);
+                    view.setTranslationY(0f);
+                    view.setLayerType(View.LAYER_TYPE_NONE, null);
+                })
                 .start();
+    }
+
+    /** False when the phone has animations turned off (accessibility). */
+    private boolean animationsOn() {
+        try {
+            return Settings.Global.getFloat(getContentResolver(),
+                    Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f;
+        } catch (Exception e) {
+            return true;
+        }
     }
 
     /** Parts of a screen rise in one after another, like a short cascade. */
     private void revealChildren(LinearLayout list, int stepMs) {
         if (list == null) return;
-        for (int i = 0; i < list.getChildCount(); i++) {
+        if (!animationsOn()) return;
+        // Only the first rows cascade: animating forty of them at once costs
+        // more than the effect is worth.
+        int count = Math.min(10, list.getChildCount());
+        for (int i = 0; i < count; i++) {
             View child = list.getChildAt(i);
             child.animate().cancel();
             child.setAlpha(0f);
-            child.setTranslationY(dp(10));
+            child.setTranslationY(dp(8));
             child.animate()
                     .alpha(1f)
                     .translationY(0f)
-                    .setStartDelay(i * (long) stepMs)
-                    .setDuration(260)
+                    .setStartDelay(i * (long) Math.min(stepMs, 40))
+                    .setDuration(200)
                     .setInterpolator(new android.view.animation.DecelerateInterpolator())
                     .start();
         }
@@ -2464,14 +2665,12 @@ public class MainActivity extends Activity {
         CharSequence current = view.getText();
         if (current != null && text.toString().contentEquals(current)) return;
         view.animate().cancel();
-        final CharSequence next = text;
-        view.animate().alpha(0f).setDuration(70).withEndAction(new Runnable() {
-            @Override
-            public void run() {
-                view.setText(next);
-                view.animate().alpha(1f).setDuration(150).start();
-            }
-        }).start();
+        // The text is swapped once and only its opacity settles: the old way
+        // faded the row out, waited, then swapped, which re-laid the row twice
+        // for every value that changed when a screen opened.
+        view.setText(text);
+        view.setAlpha(0.45f);
+        view.animate().alpha(1f).setDuration(130).start();
     }
 
     /** Buttons shrink a little while pressed. */
@@ -3706,6 +3905,71 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ---------- Size limit of the recordings folder ----------
+
+    /** Off, then a size in GB: the oldest videos are removed to stay under it. */
+    private static final int[] STORAGE_CAP_GB = {0, 2, 5, 10, 20};
+
+    private int storageCapGb() {
+        return prefs.getInt("storageCapGb", 0);
+    }
+
+    private void updateStorageCapValue() {
+        if (storageCapValueView == null) return;
+        int gb = storageCapGb();
+        setValue(storageCapValueView, gb <= 0
+                ? getString(R.string.storage_cap_off)
+                : getString(R.string.storage_cap_gb, gb));
+    }
+
+    private void chooseStorageCap() {
+        int current = storageCapGb();
+        String[] names = new String[STORAGE_CAP_GB.length];
+        names[0] = getString(R.string.storage_cap_off);
+        int checked = 0;
+        for (int i = 1; i < STORAGE_CAP_GB.length; i++) {
+            names[i] = getString(R.string.storage_cap_gb, STORAGE_CAP_GB[i]);
+            if (STORAGE_CAP_GB[i] == current) checked = i;
+        }
+        showChoices(getString(R.string.title_storage_cap), names, checked, which -> {
+            final int gb = STORAGE_CAP_GB[which];
+            if (gb == 0) {
+                prefs.edit().putInt("storageCapGb", 0).apply();
+                updateStorageCapValue();
+                return;
+            }
+            // Turning a limit on removes videos, so it is said plainly before
+            // the first one goes.
+            showCard(getString(R.string.storage_cap_confirm_title),
+                    getString(R.string.storage_cap_confirm_body, gb),
+                    getString(R.string.storage_cap_confirm_ok),
+                    () -> applyStorageCap(gb),
+                    getString(R.string.dialog_cancel), null);
+        });
+    }
+
+    private void applyStorageCap(final int gb) {
+        prefs.edit().putInt("storageCapGb", gb).apply();
+        updateStorageCapValue();
+        new Thread(() -> {
+            int removed;
+            try {
+                removed = StorageGuard.enforce(MainActivity.this);
+            } catch (Exception e) {
+                removed = 0;
+            }
+            final int count = removed;
+            handler.post(() -> {
+                if (isFinishing()) return;
+                if (count > 0) {
+                    Toast.makeText(this, getString(R.string.storage_cap_removed, count),
+                            Toast.LENGTH_SHORT).show();
+                    loadRecordings();
+                }
+            });
+        }, "storage-cap").start();
+    }
+
     // ---------- Screen orientation ----------
 
     /**
@@ -4345,8 +4609,11 @@ public class MainActivity extends Activity {
             if (!uiRecording) {
                 uiRecording = true;
                 setMainButton(true);
+                if (markButton != null) markButton.setVisibility(View.VISIBLE);
+                updateMarkButton();
                 startDotAnimation();
             }
+            if (markButton != null) updateMarkButton();
             long elapsed = RecorderService.elapsedMs();
             String title = getString(RecorderService.isPaused
                     ? R.string.hero_paused_title
@@ -4359,6 +4626,7 @@ public class MainActivity extends Activity {
             if (uiRecording) {
                 uiRecording = false;
                 setMainButton(false);
+                if (markButton != null) markButton.setVisibility(View.GONE);
                 heroTitle.setText(R.string.hero_ready_title);
                 stopDotAnimation();
             }
@@ -4379,6 +4647,19 @@ public class MainActivity extends Activity {
             } else {
                 status(getString(R.string.status_ready, saveFolder()), MUTED);
             }
+        }
+    }
+
+    /** Says how many highlights the running recording has. */
+    private void updateMarkButton() {
+        if (markLabel == null) return;
+        int count = RecorderService.markCount();
+        String text = count <= 0
+                ? getString(R.string.overlay_mark)
+                : getString(R.string.mark_count, count);
+        if (!text.contentEquals(markLabel.getText())) markLabel.setText(text);
+        if (markButton != null && markButton.getVisibility() != View.VISIBLE) {
+            markButton.setVisibility(View.VISIBLE);
         }
     }
 

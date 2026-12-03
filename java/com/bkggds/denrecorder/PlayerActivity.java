@@ -3,6 +3,8 @@ package com.bkggds.denrecorder;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.media.AudioAttributes;
@@ -16,6 +18,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.Surface;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
@@ -45,6 +48,10 @@ public class PlayerActivity extends Activity {
     private static final int MUTED = Color.parseColor("#C7C7CE");
 
     private static final int SEEK_STEP_MS = 10_000;
+
+    /** Where the side the video is watched on is kept between visits. */
+    private static final String PREFS = "player";
+    private static final String KEY_SIDE = "landscapeSide";
 
     private VideoView videoView;
     private LinearLayout topBar;
@@ -79,6 +86,28 @@ public class PlayerActivity extends Activity {
     private boolean isResumed;
     private boolean pendingPlay;
 
+    /**
+     * The landscape side the video is watched on. A phone turned half a circle
+     * while watching would otherwise put the picture upside down; the player
+     * keeps this side and only follows the phone between portrait and
+     * landscape.
+     */
+    private int landscapeSide = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE;
+    /** The orientation of the last configuration change, to tell the two apart. */
+    private int lastOrientation = Configuration.ORIENTATION_UNDEFINED;
+    /** True while a requested orientation is being applied by the player itself. */
+    private boolean snapping;
+    /** True while the player holds one landscape side and waits for portrait. */
+    private boolean sideHeld;
+    private int portraitSamples;
+    private android.view.OrientationEventListener orientationWatcher;
+    private final Runnable clearSnapping = new Runnable() {
+        @Override
+        public void run() {
+            snapping = false;
+        }
+    };
+
     private final Runnable hideControls = new Runnable() {
         @Override
         public void run() {
@@ -106,6 +135,38 @@ public class PlayerActivity extends Activity {
         getWindow().setNavigationBarColor(Color.BLACK);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         goFullscreen();
+        // The player follows the phone, but only between portrait and
+        // landscape: whichever side it is opened on is the side it stays on.
+        lastOrientation = getResources().getConfiguration().orientation;
+        try {
+            if (getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .getInt(KEY_SIDE, ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE)
+                    == ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE) {
+                landscapeSide = ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE;
+            }
+        } catch (Exception ignored) { }
+        rememberLandscapeSide();
+        // Watches the turn back to portrait while one landscape side is held,
+        // so the phone keeps working the usual way afterwards. It is only
+        // switched on for as long as that hold lasts.
+        orientationWatcher = new android.view.OrientationEventListener(this) {
+            @Override
+            public void onOrientationChanged(int degrees) {
+                if (!sideHeld || degrees == ORIENTATION_UNKNOWN) return;
+                int d = ((degrees % 360) + 360) % 360;
+                boolean portrait = d <= 45 || d >= 315 || (d >= 135 && d <= 225);
+                // Two readings in a row: one wobble of the sensor is not a turn.
+                portraitSamples = portrait ? portraitSamples + 1 : 0;
+                if (portraitSamples < 2) return;
+                sideHeld = false;
+                portraitSamples = 0;
+                orientationWatcher.disable();
+                try {
+                    setRequestedOrientation(
+                            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+                } catch (Exception ignored) { }
+            }
+        };
 
         Uri uri = null;
         try {
@@ -370,16 +431,105 @@ public class PlayerActivity extends Activity {
 
     /**
      * Flips between portrait and landscape. setRequestedOrientation is used on
-     * purpose: it is not affected by the phone's own rotation lock.
+     * purpose: it is not affected by the phone's own rotation lock. Landscape
+     * means the side the player is already using, so a tap never turns the
+     * picture upside down.
      */
     private void toggleOrientation() {
         try {
             boolean landscape = getResources().getConfiguration().orientation
-                    == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+                    == Configuration.ORIENTATION_LANDSCAPE;
             setRequestedOrientation(landscape
-                    ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                    : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+                    ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    : landscapeSide);
         } catch (Exception ignored) { }
+    }
+
+    /** Which landscape side the screen is on now: the one the video keeps. */
+    private void rememberLandscapeSide() {
+        if (getResources().getConfiguration().orientation
+                != Configuration.ORIENTATION_LANDSCAPE) {
+            return;
+        }
+        landscapeSide = displayRotation() == Surface.ROTATION_270
+                ? ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+                : ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE;
+        // The side the phone was last watched in: the rotate button and the
+        // next video use it, so the picture is not upside down in the hand.
+        try {
+            getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                    .putInt(KEY_SIDE, landscapeSide).apply();
+        } catch (Exception ignored) { }
+    }
+
+    /**
+     * The phone turned from portrait to landscape: the side it was turned to is
+     * kept. Turned half a circle while watching: the player goes back to the
+     * side the video was opened on, instead of flipping the picture.
+     */
+    @Override
+    public void onConfigurationChanged(Configuration config) {
+        super.onConfigurationChanged(config);
+        int now = config.orientation;
+        int before = lastOrientation;
+        lastOrientation = now;
+        if (snapping) {
+            // This change is the player's own correction landing.
+            handler.removeCallbacks(clearSnapping);
+            clearSnapping.run();
+            return;
+        }
+        if (now != Configuration.ORIENTATION_LANDSCAPE) {
+            // Portrait again: the phone follows its own rotation setting.
+            sideHeld = false;
+            portraitSamples = 0;
+            if (orientationWatcher != null) orientationWatcher.disable();
+            return;
+        }
+        if (before != Configuration.ORIENTATION_LANDSCAPE) {
+            rememberLandscapeSide();
+            return;
+        }
+        boolean reversed = displayRotation() == Surface.ROTATION_270;
+        boolean keepingReversed = landscapeSide
+                == ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE;
+        if (reversed == keepingReversed) return;
+        holdLandscapeSide();
+    }
+
+    /**
+     * Keeps the landscape side the video started on. The hold lasts until the
+     * phone is back in portrait, which the orientation watcher notices; then the
+     * player follows the phone again.
+     */
+    private void holdLandscapeSide() {
+        try {
+            sideHeld = true;
+            portraitSamples = 0;
+            snapping = true;
+            handler.postDelayed(clearSnapping, 800);
+            setRequestedOrientation(landscapeSide);
+            if (orientationWatcher != null) orientationWatcher.enable();
+        } catch (Exception e) {
+            sideHeld = false;
+            snapping = false;
+            if (orientationWatcher != null) {
+                try { orientationWatcher.disable(); } catch (Exception ignored) { }
+            }
+        }
+    }
+
+    /** How far the screen is turned from its natural orientation. */
+    private int displayRotation() {
+        try {
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.view.Display display = getDisplay();
+                if (display != null) return display.getRotation();
+            }
+            return getWindowManager().getDefaultDisplay().getRotation();
+        } catch (Exception e) {
+            return Surface.ROTATION_0;
+        }
     }
 
     /** A short "10s" pill so the jump is visible. */
@@ -575,6 +725,11 @@ public class PlayerActivity extends Activity {
     protected void onDestroy() {
         handler.removeCallbacksAndMessages(null);
         abandonAudioFocus();
+        // The orientation sensor is only needed while one side is held.
+        if (orientationWatcher != null) {
+            try { orientationWatcher.disable(); } catch (Exception ignored) { }
+            orientationWatcher = null;
+        }
         if (videoView != null) {
             try {
                 videoView.stopPlayback();

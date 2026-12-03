@@ -386,4 +386,24 @@
     <string name="filter_month">Last 30 days</string>
     <string name="trim_delete_original">Delete the original once the cut is saved</string>
     <string name="trim_deleted_original">Saved %1$s and deleted the original</string>
+
+    <!-- Highlights marked while recording -->
+    <string name="overlay_mark">Mark highlight</string>
+    <string name="mark_count">Highlight · %1$d</string>
+    <string name="notification_mark">Mark</string>
+    <string name="action_highlights">Cut a highlight (%1$d)</string>
+    <string name="highlight_title">Pick a highlight</string>
+    <string name="highlight_at">Marked at %1$s</string>
+    <string name="highlight_chip">★ %1$d highlights</string>
+
+    <!-- Size limit of the recordings folder -->
+    <string name="row_storage_cap">Size limit</string>
+    <string name="hint_storage_cap">When the recordings folder is over the limit, the oldest videos are removed after a recording is saved. One video always stays.</string>
+    <string name="title_storage_cap">Size limit of the recordings</string>
+    <string name="storage_cap_off">No limit</string>
+    <string name="storage_cap_gb">%1$d GB</string>
+    <string name="storage_cap_confirm_title">Delete older videos?</string>
+    <string name="storage_cap_confirm_body">Once the recordings pass %1$d GB, the oldest ones are deleted after each recording is saved. This cannot be undone.</string>
+    <string name="storage_cap_confirm_ok">Use the limit</string>
+    <string name="storage_cap_removed">Removed %1$d old recordings</string>
 </resources>
